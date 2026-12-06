@@ -208,7 +208,7 @@ export function SiteHeader() {
   return (
     <header
       className={`sticky top-0 z-[500] flex flex-wrap items-center gap-x-3 gap-y-3 border-b border-slate-200/80 dark:border-slate-700/50 bg-white/95 dark:bg-[var(--brand-navy)]/95 backdrop-blur-sm px-4 py-3 sm:px-6 ${
-        isLanding ? "md:flex-nowrap md:gap-4 md:px-20 md:py-4" : "lg:flex-nowrap lg:justify-between lg:gap-4 lg:px-20 lg:py-4"
+        isLanding ? "md:flex-nowrap md:gap-4 md:pl-[calc(5rem+2vw)] md:pr-20 md:py-4" : "lg:flex-nowrap lg:justify-between lg:gap-4 lg:px-20 lg:py-4"
       }`}
     >
       {isLanding ? (

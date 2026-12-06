@@ -18,7 +18,7 @@ const FOOTER_LINKS = {
 
 export function SiteFooter() {
   return (
-    <footer className="bg-white dark:bg-[var(--brand-navy)] border-t border-slate-200 dark:border-slate-700/50 px-6 md:px-20 py-12">
+    <footer className="bg-white dark:bg-[var(--brand-navy)] border-t border-slate-200 dark:border-slate-700/50 px-6 md:pl-[calc(5rem+2vw)] md:pr-20 py-12">
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-10">
         <div className="col-span-2 lg:col-span-2 flex flex-col gap-5">
           <Logo />

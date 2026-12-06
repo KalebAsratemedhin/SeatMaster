@@ -167,3 +167,54 @@
 .dark .scrollbar-thin::-webkit-scrollbar-thumb:hover {
   background: oklch(0.45 0 0 / 0.6);
 }
+
+/* ---------- Landing page motion ---------- */
+.fp-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fp-ring-settle 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes fp-ring-settle {
+  from { transform: scale(1.8); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.stamp-in {
+  animation: stamp-in 380ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+@keyframes stamp-in {
+  from { transform: rotate(-14deg) scale(1.6); opacity: 0; }
+  to { transform: rotate(-14deg) scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-ring,
+  .stamp-in {
+    animation: none;
+  }
+}
+
+/* ---------- Auth panel ---------- */
+.auth-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: auth-draw 900ms cubic-bezier(0.6, 0, 0.2, 1) forwards;
+}
+@keyframes auth-draw {
+  to { stroke-dashoffset: 0; }
+}
+.auth-seat {
+  fill: #f59e0b;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: auth-seat 600ms cubic-bezier(0.3, 1.4, 0.5, 1) 1.9s forwards;
+}
+@keyframes auth-seat {
+  from { opacity: 0; transform: scale(0.2); }
+  to { opacity: 0.9; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-draw { animation: none; stroke-dashoffset: 0; }
+  .auth-seat { animation: none; opacity: 0.9; }
+}
