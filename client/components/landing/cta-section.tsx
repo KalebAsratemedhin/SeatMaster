@@ -1,45 +1,47 @@
+"use client";
+
 import Link from "next/link";
+import { useSelector } from "react-redux";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { RootState } from "@/lib/store";
 
 export function CtaSection() {
+  const token = useSelector((state: RootState) => state.auth.token);
+  const createHref = token ? "/events/new" : "/auth?mode=signup";
+
   return (
-    <section className="px-6 md:px-20 py-24 overflow-hidden relative">
-      <div className="absolute inset-0 bg-[var(--brand-navy)]">
-        <div
-          className="absolute inset-0 opacity-[0.04]"
-          style={{
-            backgroundImage: "radial-gradient(circle at 2px 2px, white 1px, transparent 0)",
-            backgroundSize: "32px 32px",
-          }}
-        />
-      </div>
-      <div className="relative z-10 flex flex-col items-center gap-10 text-center max-w-[720px] mx-auto">
-        <div className="flex flex-col gap-4">
-          <h2 className="font-display text-3xl md:text-4xl font-semibold tracking-tight text-white">
-            Ready to plan your next gala?
-          </h2>
-          <p className="text-slate-300 dark:text-slate-400 text-lg leading-relaxed">
-            Join thousands of professional organizers who trust SeatMaster with their most important events. Start your free trial today.
+    <section className="bg-[var(--brand-navy)] px-6 py-24 text-white md:pl-[calc(5rem+2vw)] md:pr-20 md:py-32">
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-end">
+        <h2 className="font-display text-5xl font-medium leading-[1.02] tracking-tight sm:text-6xl xl:text-7xl">
+          Save everyone
+          <br />
+          a seat<span className="text-[var(--brand-amber)]">.</span>
+        </h2>
+
+        <div className="flex flex-col gap-8 lg:pb-3">
+          <p className="max-w-sm text-lg leading-relaxed text-slate-300">
+            Start with the guest list you already have. The rest of the evening falls into place from there.
           </p>
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+            <Button
+              asChild
+              size="lg"
+              className="h-12 rounded-md bg-[#f59e0b] px-6 font-semibold text-[var(--brand-navy)] hover:bg-[#fbbf24]"
+            >
+              <Link href={createHref}>
+                {token ? "Create an event" : "Create your account"}
+                <ArrowRight className="size-4" />
+              </Link>
+            </Button>
+            <Link
+              href="/contact"
+              className="text-sm font-semibold text-white underline decoration-white/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-[#f59e0b]"
+            >
+              Talk to us
+            </Link>
+          </div>
         </div>
-        <div className="flex flex-wrap justify-center gap-4 w-full">
-          <Button
-            asChild
-            size="lg"
-            className="min-w-[200px] h-12 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-lg transition-all"
-          >
-            <Link href="/auth?mode=signup">Get Started Now</Link>
-          </Button>
-          <Button
-            asChild
-            size="lg"
-            variant="outline"
-            className="min-w-[200px] h-12 rounded-lg bg-white/10 text-white border-white/30 hover:bg-white hover:text-[var(--brand-navy)] hover:border-white transition-all"
-          >
-            <Link href="/contact">Talk to Sales</Link>
-          </Button>
-        </div>
-        <p className="text-sm text-slate-400">No credit card required. Cancel anytime.</p>
       </div>
     </section>
   );
