@@ -71,6 +71,16 @@ export function InvitationTemplatePreview({
           <div className="absolute left-[28%] right-[28%] top-[55%] h-1 rounded-sm" style={{ backgroundColor: accent }} />
         </>
       )}
+      {motif === "image" && template.preview.image && (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={template.preview.image} alt="" className="absolute inset-0 size-full" />
+          <div className="absolute left-1/2 top-[34%] h-1 w-8 -translate-x-1/2 rounded-full" style={{ backgroundColor: accent }} />
+          <div className="absolute left-[24%] right-[24%] top-[42%] h-2.5 rounded-sm" style={{ backgroundColor: fg }} />
+          <div className="absolute left-[32%] right-[32%] top-[54%] h-1 rounded-sm opacity-60" style={{ backgroundColor: fg }} />
+          <div className="absolute left-[30%] right-[30%] top-[60%] h-1 rounded-sm opacity-60" style={{ backgroundColor: fg }} />
+        </>
+      )}
       {motif === "ivory" && (
         <>
           <div className="absolute inset-3 border" style={{ borderColor: accent, backgroundColor: "rgba(255,253,250,0.9)" }} />

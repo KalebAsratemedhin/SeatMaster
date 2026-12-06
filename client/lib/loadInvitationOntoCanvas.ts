@@ -1,6 +1,7 @@
 import type { EventResponse, InvitationCardResponse } from "@/lib/api/eventsApi";
 import {
   CARD_ARTBOARD,
+  DEFAULT_TEMPLATE_ID,
   applyVirtualTemplateToCanvas,
   loadDocumentOntoCanvas,
   parseCardDocument,
@@ -16,7 +17,7 @@ export type InvitationLoadResult = {
   height: number;
 };
 
-/** Load a saved fabric document or the formal_gold template onto a canvas. */
+/** Load a saved fabric document, or the default framed design when there is none. */
 export async function loadInvitationOntoCanvas(
   canvas: AnyFabricCanvas,
   event: EventResponse,
@@ -33,7 +34,7 @@ export async function loadInvitationOntoCanvas(
     };
   }
 
-  await applyVirtualTemplateToCanvas(canvas, "formal_gold", {
+  await applyVirtualTemplateToCanvas(canvas, DEFAULT_TEMPLATE_ID, {
     ...event,
     name: card?.headline || event.name,
     message: card?.body_message || event.message,

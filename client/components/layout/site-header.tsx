@@ -81,7 +81,8 @@ export function SiteHeader() {
   const token = useSelector((state: RootState) => state.auth.token);
   const user = useSelector((state: RootState) => state.auth.user);
   const isLoggedIn = !!token;
-  const isLanding = pathname === "/";
+  // Public pages without the app sidebar use the landing header (logo + centered search).
+  const isLanding = pathname === "/" || pathname === "/discover";
 
   const appNavItems = [
     { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },

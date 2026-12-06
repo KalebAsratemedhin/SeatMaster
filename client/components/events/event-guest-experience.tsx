@@ -11,45 +11,20 @@ import {
 } from "@/lib/api/eventsApi";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import { InvitationCardViewer } from "@/components/events/invitation-card-viewer";
+import { InvitationScrollOpener, scrollParent } from "@/components/events/invitation-reveal";
 import { EventGuestRsvpForm } from "@/components/events/event-guest-rsvp-form";
 import { EventGuestComments } from "@/components/events/event-guest-comments";
 import { EventGuestChat } from "@/components/events/event-guest-chat";
-import { ArrowRight, Loader2, MessageSquare, MessagesSquare } from "lucide-react";
+import { ArrowUp, Calendar, Clock, Loader2, MapPin } from "lucide-react";
+import { useListCommentsQuery } from "@/lib/api/commentsApi";
+import { formatEventDateLong, formatEventTimeRange } from "@/lib/eventDateTime";
+import { WhenWhereCard, eventCountdown } from "@/components/events/event-organizer-overview";
+import { SceneBackdrop } from "@/components/events/invitation-scene";
+import { parseCardDocument } from "@/lib/invitationCardDocument";
+import { isDefaultScene, parseScene, sceneIsDark } from "@/lib/invitationScene";
 import { cn } from "@/lib/utils";
 
 export type GuestTab = "rsvp" | "comments" | "chat";
-
-/** Full flip duration — keep in sync with CSS transition below. */
-const FLIP_MS = 620;
-
-function useCardFit(full: boolean) {
-  const [fit, setFit] = useState({ maxWidth: full ? 640 : 320, maxHeight: full ? 900 : 480 });
-
-  useEffect(() => {
-    const measure = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      if (full) {
-        setFit({
-          // Phones: arrow sits below the card instead of beside it.
-          maxWidth: Math.max(260, vw - (vw < 640 ? 32 : 96)),
-          maxHeight: Math.max(360, vh - (vw < 640 ? 230 : 160)),
-        });
-      } else {
-        setFit({
-          maxWidth: Math.min(320, Math.max(240, vw * 0.35)),
-          maxHeight: Math.max(360, vh - 140),
-        });
-      }
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [full]);
-
-  return fit;
-}
 
 function GuestExperienceInner({ eventId }: { eventId: string }) {
   const router = useRouter();
@@ -57,54 +32,12 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
   const token = useSelector((s: RootState) => s.auth.token);
 
   const tabParam = searchParams.get("tab");
-  const continuedParam = searchParams.get("continue");
-  const guestTab: GuestTab =
-    tabParam === "comments" || tabParam === "chat" ? tabParam : "rsvp";
-  const continued =
-    continuedParam !== "0" &&
-    (continuedParam === "1" ||
-      tabParam === "rsvp" ||
-      tabParam === "comments" ||
-      tabParam === "chat");
+  const guestTab: GuestTab = tabParam === "comments" || tabParam === "chat" ? tabParam : "rsvp";
+  // Links straight to a tab (e.g. from an email or notification) skip the opener.
+  const deepLinked = tabParam === "rsvp" || tabParam === "comments" || tabParam === "chat" || searchParams.get("continue") === "1";
 
-  const fullFit = useCardFit(true);
-  const sideFit = useCardFit(false);
-  const [showExperience, setShowExperience] = useState(continued);
-  const [flipping, setFlipping] = useState(false);
-  const [stageMinHeight, setStageMinHeight] = useState<number | undefined>(undefined);
-  const cardFaceRef = useRef<HTMLDivElement>(null);
-  const experienceFaceRef = useRef<HTMLDivElement>(null);
-  const showExperienceRef = useRef(showExperience);
-  showExperienceRef.current = showExperience;
-
-  useEffect(() => {
-    if (continued === showExperienceRef.current) return;
-    const reduced =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setShowExperience(continued);
-      setFlipping(false);
-      setStageMinHeight(undefined);
-      return;
-    }
-
-    const leavingExperience = showExperienceRef.current;
-    const outgoing = leavingExperience ? experienceFaceRef.current : cardFaceRef.current;
-    const lockedHeight = outgoing?.offsetHeight;
-    if (lockedHeight && lockedHeight > 0) {
-      setStageMinHeight(lockedHeight);
-    }
-    setFlipping(true);
-    // Toggle immediately so CSS interpolates 0° ↔ ±90° in one continuous motion (no mid pause).
-    setShowExperience(continued);
-
-    const end = window.setTimeout(() => {
-      setFlipping(false);
-      setStageMinHeight(undefined);
-    }, FLIP_MS);
-    return () => window.clearTimeout(end);
-  }, [continued]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const replyRef = useRef<HTMLDivElement>(null);
 
   const { data: event, isLoading: eventLoading, error: eventError } = useGetEventQuery(eventId, {
     skip: !eventId,
@@ -118,6 +51,9 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
     { skip: !token }
   );
 
+  const { data: commentsData } = useListCommentsQuery({ eventId, limit: 50, offset: 0 }, { skip: !eventId });
+  const commentCount = commentsData?.total ?? 0;
+
   const isInvited = Boolean(invitationsData?.items?.some((inv) => inv.event.id === eventId));
   const loading = eventLoading || cardLoading || (!!token && invLoading);
   const eventErrorStatus =
@@ -129,16 +65,67 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
     !!token && !invLoading && !eventLoading && !!event && event.visibility !== "public" && !isInvited;
 
   const setTab = (tab: GuestTab) => {
-    router.replace(`/invite/${eventId}?tab=${tab}&continue=1`, { scroll: false });
+    router.replace(`/invite/${eventId}?tab=${tab}`, { scroll: false });
   };
 
-  const handleContinue = () => {
-    router.replace(`/invite/${eventId}?tab=rsvp&continue=1`, { scroll: false });
+  const scrollToReply = (behavior: ScrollBehavior = "smooth") => {
+    const el = replyRef.current;
+    if (!el) return;
+    const scroller = scrollParent(el);
+    if (scroller) {
+      const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top, behavior });
+    } else {
+      el.scrollIntoView({ behavior, block: "start" });
+    }
   };
 
-  const openFullCard = () => {
-    router.replace(`/invite/${eventId}?continue=0`, { scroll: false });
+  const scrollToCard = () => {
+    const scroller = scrollParent(pageRef.current);
+    if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
+    else window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  // Deep links land on the reply section once the page has laid out.
+  const ready = !loading && !!event;
+
+  // Size of the scrolling area, so the backdrop can stay pinned behind the whole page.
+  const [view, setView] = useState<{ h: number; pad: number } | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const measure = () => {
+      const sc = scrollParent(pageRef.current);
+      setView({
+        h: sc?.clientHeight ?? window.innerHeight,
+        pad: sc ? parseFloat(getComputedStyle(sc).paddingTop) || 0 : 0,
+      });
+    };
+    const id = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener("resize", measure);
+    };
+  }, [ready]);
+  useEffect(() => {
+    if (!ready || !deepLinked) return;
+    const jump = () => {
+      const el = replyRef.current;
+      if (!el) return;
+      const scroller = scrollParent(el);
+      if (scroller) scroller.scrollTop = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      else el.scrollIntoView({ block: "start" });
+    };
+    // The opener sizes itself after its first measure; jump again once it has settled.
+    const id = requestAnimationFrame(jump);
+    const late = window.setTimeout(jump, 250);
+    return () => {
+      cancelAnimationFrame(id);
+      window.clearTimeout(late);
+    };
+    // Only on arrival; switching tabs later must not jump the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   if (loading) {
     return (
@@ -188,128 +175,129 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
   }
 
   const cardData = cardError ? null : card;
-  const previewUrl = cardData?.preview_url || null;
-
-  const faceTransition =
-    "origin-center [backface-visibility:hidden] [transform-style:preserve-3d] motion-reduce:transition-none motion-reduce:[transform:none] motion-reduce:opacity-100";
-  // Single continuous ease — no mid-keyframe pause.
-  const faceTransitionTiming =
-    "transition-[transform,opacity] duration-[620ms] ease-[cubic-bezier(0.4,0.0,0.2,1)]";
+  const countdown = eventCountdown(event.event_date);
+  const scene = parseScene(parseCardDocument(cardData?.document)?.scene);
+  const backdrop = scene && !isDefaultScene(scene) ? scene : null;
 
   return (
-    <div
-      className="relative w-full"
-      style={{
-        perspective: "1400px",
-        minHeight: stageMinHeight,
-      }}
-    >
-      {/* Card face — stays mounted */}
+    // Full bleed (over the shell's padding) so the backdrop reaches every edge.
+    <div ref={pageRef} className="relative isolate -mx-3 -my-4 lg:-mx-4 lg:-my-5">
+      {backdrop && view && (
+        <div
+          className="pointer-events-none sticky -z-10"
+          style={{ top: -view.pad, height: view.h + 2 * view.pad, marginBottom: -(view.h + 2 * view.pad) }}
+        >
+          <SceneBackdrop scene={backdrop} />
+        </div>
+      )}
+
+      <InvitationScrollOpener event={event} card={cardData} onReplyClick={() => scrollToReply()} onDark={sceneIsDark(backdrop)} />
+
+      {/* Reply section: reached by scrolling past the card */}
+      <div className="px-3 pb-4 lg:px-4 lg:pb-5">
       <div
-        ref={cardFaceRef}
+        ref={replyRef}
+        id="reply"
         className={cn(
-          "flex flex-col items-center justify-center gap-5 px-3 py-6 sm:px-6",
-          faceTransition,
-          faceTransitionTiming,
-          flipping && "will-change-transform",
-          showExperience
-            ? "pointer-events-none absolute inset-x-0 top-0 -z-10 opacity-0 [transform:rotateY(-90deg)_scale(0.94)]"
-            : "relative z-10 opacity-100 [transform:rotateY(0deg)_scale(1)]"
+          "mx-auto grid min-h-[calc(100svh-5rem)] w-full max-w-6xl content-start gap-x-12 gap-y-8 px-1 pb-4 pt-8 sm:px-2 lg:grid-cols-[280px_minmax(0,1fr)] lg:px-4",
+          // On a backdrop, the reply sits on a paper panel so it stays readable.
+          backdrop && "rounded-3xl bg-[var(--surface-warm)]/95 px-4 pb-8 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.5)] backdrop-blur sm:px-6 lg:px-10 lg:pt-10 dark:bg-slate-950/90"
         )}
-        aria-hidden={showExperience}
       >
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500">
-          You&apos;re invited
-        </p>
-        <InvitationCardViewer
-          event={event}
-          card={cardData}
-          maxWidth={fullFit.maxWidth}
-          maxHeight={fullFit.maxHeight}
-        />
+        {/* When & where, plus a way back to the card: stays in view on large screens */}
+        <div className="hidden flex-col gap-6 self-start lg:sticky lg:top-6 lg:flex">
         <button
           type="button"
-          onClick={handleContinue}
-          disabled={flipping}
-          className="z-10 p-2 sm:absolute sm:right-[12%] sm:top-1/2 sm:-translate-y-1/2 text-slate-700 transition hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 disabled:pointer-events-none sm:right-[15%] dark:text-slate-200 dark:hover:text-white"
-          aria-label="Continue to RSVP"
+          onClick={scrollToCard}
+          className="hidden items-center gap-1.5 self-start text-sm font-semibold text-[var(--brand-navy)] underline decoration-[var(--brand-amber)] decoration-2 underline-offset-4 hover:decoration-[3px] lg:inline-flex dark:text-white"
         >
-          <ArrowRight className="size-8 sm:size-10" strokeWidth={1.75} />
+          <ArrowUp className="size-4" />
+          See the card again
         </button>
-      </div>
+          <WhenWhereCard event={event} />
+        </div>
 
-      {/* Experience face — stays mounted so flip-back does not remount RSVP/Fabric */}
-      <div
-        ref={experienceFaceRef}
-        className={cn(
-          "mx-auto flex w-full max-w-6xl flex-col gap-8 px-1 py-2 sm:px-2 lg:flex-row lg:items-start lg:gap-10 lg:px-4 lg:py-4",
-          faceTransition,
-          faceTransitionTiming,
-          flipping && "will-change-transform",
-          showExperience
-            ? "relative z-10 opacity-100 [transform:rotateY(0deg)_scale(1)]"
-            : "pointer-events-none absolute inset-x-0 top-0 -z-10 opacity-0 [transform:rotateY(90deg)_scale(0.96)]"
-        )}
-        aria-hidden={!showExperience}
-      >
-        <aside className="mx-auto w-fit shrink-0 self-start lg:sticky lg:top-2 lg:mx-0 lg:z-10">
-          <button
-            type="button"
-            onClick={openFullCard}
-            disabled={flipping}
-            className="group relative block w-fit cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 disabled:pointer-events-none"
-            aria-label="View invitation card full size"
-          >
-            {previewUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element -- API preview URL
-              <img
-                src={previewUrl}
-                alt=""
-                className="max-h-[min(480px,70vh)] w-auto max-w-[min(320px,65vw)] lg:max-w-[min(320px,35vw)] rounded-sm bg-white object-contain shadow-[0_20px_60px_-24px_rgba(28,25,23,0.45)] ring-1 ring-black/10"
-              />
-            ) : (
-              <InvitationCardViewer
-                event={event}
-                card={cardData}
-                maxWidth={sideFit.maxWidth}
-                maxHeight={sideFit.maxHeight}
-              />
-            )}
-            <span className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-black/55 px-3 py-1 text-[10px] font-medium tracking-wide text-white opacity-0 transition group-hover:opacity-100">
-              Flip back to card
+        {/* Main */}
+        <section className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-semibold uppercase tracking-[0.2em] text-[var(--brand-amber)]">
+              {event.event_type || "Invitation"}
             </span>
-          </button>
-        </aside>
+            {countdown && (
+              <span className="rounded-full bg-[var(--brand-amber-light)] px-2 py-0.5 font-semibold text-[var(--brand-amber)]">
+                {countdown}
+              </span>
+            )}
+          </div>
+          <h1 className="mt-2 font-display text-3xl font-semibold leading-tight tracking-tight text-[var(--brand-navy)] dark:text-white md:text-[2.4rem]">
+            {event.name}
+          </h1>
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-300">
+            {event.event_date && (
+              <span className="inline-flex items-center gap-2">
+                <Calendar className="size-4 text-slate-400" />
+                {formatEventDateLong(event.event_date)}
+              </span>
+            )}
+            {event.start_time && (
+              <span className="inline-flex items-center gap-2">
+                <Clock className="size-4 text-slate-400" />
+                {formatEventTimeRange(event.start_time, event.end_time)}
+              </span>
+            )}
+            {event.location && (
+              <span className="inline-flex items-center gap-2">
+                <MapPin className="size-4 text-slate-400" />
+                {event.location}
+              </span>
+            )}
+          </div>
+          {event.message && (
+            <blockquote className="mt-5 max-w-2xl border-l-2 border-[var(--brand-amber)] pl-4 font-display text-lg italic leading-relaxed text-slate-600 dark:text-slate-300">
+              {event.message}
+            </blockquote>
+          )}
 
-        <section className="min-w-0 flex-1">
-          <div className="sticky top-0 z-20 -mx-1 mb-6 bg-[var(--surface-warm)] px-1 pb-3 pt-1 dark:bg-[var(--brand-navy)]">
-            <div className="flex gap-1 overflow-x-auto rounded-full bg-black/5 p-1 dark:bg-white/10">
+          <div className="sticky top-0 z-20 mt-8 bg-[var(--surface-warm)] dark:bg-[var(--brand-navy)]">
+            <div className="flex gap-7 overflow-x-auto border-b border-slate-200 dark:border-slate-800" role="tablist">
               {(
                 [
-                  ["rsvp", "RSVP", null],
-                  ["comments", "Comments", <MessageSquare key="c" className="size-3.5" />],
-                  ["chat", "Chat", <MessagesSquare key="h" className="size-3.5" />],
+                  ["rsvp", "Reply", undefined],
+                  ["comments", "Comments", commentCount || undefined],
+                  ["chat", "Message the host", undefined],
                 ] as const
-              ).map(([tab, label, icon]) => (
+              ).map(([tab, label, count]) => (
                 <button
                   key={tab}
                   type="button"
+                  role="tab"
+                  aria-selected={guestTab === tab}
                   onClick={() => setTab(tab)}
-                  className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-medium transition ${
+                  className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 pb-3 pt-1 text-[15px] font-semibold transition-colors ${
                     guestTab === tab
-                      ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                      ? "border-[var(--brand-navy)] text-[var(--brand-navy)] dark:border-white dark:text-white"
+                      : "border-transparent text-slate-500 hover:text-[var(--brand-navy)] dark:hover:text-white"
                   }`}
                 >
-                  {icon}
                   {label}
+                  {count !== undefined && (
+                    <span
+                      className={`rounded-full px-1.5 py-px text-[11px] font-semibold tabular-nums ${
+                        guestTab === tab
+                          ? "bg-[var(--brand-navy)] text-white dark:bg-white dark:text-[var(--brand-navy)]"
+                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#fbfaf7]/90 p-5 ring-1 ring-black/5 dark:bg-slate-900/60 dark:ring-white/10 sm:p-7">
-            {/* RSVP stays mounted (hidden) so flip-back does not remount the form. */}
+          <div className="pt-7">
+            {/* RSVP stays mounted (hidden) so going back to the card does not reset the form. */}
             <div className={guestTab === "rsvp" ? undefined : "hidden"}>
               <EventGuestRsvpForm event={event} />
             </div>
@@ -317,6 +305,12 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
             {guestTab === "chat" && <EventGuestChat eventId={eventId} />}
           </div>
         </section>
+
+        {/* When & where — below the reply on small screens */}
+        <div className="lg:hidden">
+          <WhenWhereCard event={event} />
+        </div>
+      </div>
       </div>
     </div>
   );

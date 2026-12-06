@@ -137,6 +137,8 @@ export type InvitationCardDocument = {
   elements: unknown[];
   engine?: "fabric" | "legacy";
   fabric?: Record<string, unknown>;
+  /** Backdrop behind the card on the guest page. */
+  scene?: unknown;
 };
 
 export type InvitationCardResponse = {
