@@ -3,6 +3,7 @@ package middleware
 import (
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,10 @@ func RequestLogger(next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
+		// Probes hit /health every few seconds; only log them when they fail.
+		if strings.HasPrefix(r.URL.Path, "/health") && rec.status < 400 {
+			return
+		}
 		path := r.URL.Path
 		if r.URL.RawQuery != "" {
 			path = path + "?" + r.URL.RawQuery
