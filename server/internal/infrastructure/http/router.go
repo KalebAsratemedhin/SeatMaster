@@ -18,6 +18,7 @@ type Router struct {
 	chatHandler            *handlers.ChatHandler
 	chatWSHandler          *handlers.ChatWSHandler
 	eventLiveWSHandler     *handlers.EventLiveWSHandler
+	healthHandler          *handlers.HealthHandler
 	dashboardHandler       *handlers.DashboardHandler
 	invitationCardHandler  *handlers.InvitationCardHandler
 	authMiddleware         *middleware.AuthMiddleware
@@ -32,6 +33,7 @@ func NewRouter(
 	chatHandler *handlers.ChatHandler,
 	chatWSHandler *handlers.ChatWSHandler,
 	eventLiveWSHandler *handlers.EventLiveWSHandler,
+	healthHandler *handlers.HealthHandler,
 	dashboardHandler *handlers.DashboardHandler,
 	invitationCardHandler *handlers.InvitationCardHandler,
 	authMiddleware *middleware.AuthMiddleware,
@@ -45,6 +47,7 @@ func NewRouter(
 		chatHandler:           chatHandler,
 		chatWSHandler:         chatWSHandler,
 		eventLiveWSHandler:    eventLiveWSHandler,
+		healthHandler:         healthHandler,
 		dashboardHandler:      dashboardHandler,
 		invitationCardHandler: invitationCardHandler,
 		authMiddleware:        authMiddleware,
@@ -53,6 +56,10 @@ func NewRouter(
 
 func (r *Router) SetupRoutes(uploadDir string) *mux.Router {
 	router := mux.NewRouter()
+
+	// Health checks (no auth): liveness and readiness.
+	router.HandleFunc("/health", r.healthHandler.Live).Methods("GET", "HEAD")
+	router.HandleFunc("/health/ready", r.healthHandler.Ready).Methods("GET", "HEAD")
 
 	// Serve uploaded files (banners) at /uploads/
 	if uploadDir != "" {

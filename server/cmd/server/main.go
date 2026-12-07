@@ -99,6 +99,13 @@ func main() {
 	eventHub := ws.NewEventHub()
 	eventUseCase.SetEventNotifier(eventHub)
 	eventLiveWSHandler := handlers.NewEventLiveWSHandler(eventUseCase, jwtManager, eventHub)
+	healthHandler := handlers.NewHealthHandler(func(ctx context.Context) error {
+		sqlDB, err := db.GetDB().DB()
+		if err != nil {
+			return err
+		}
+		return sqlDB.PingContext(ctx)
+	})
 
 	uploadDir := os.Getenv("UPLOAD_DIR")
 	if uploadDir == "" {
@@ -120,7 +127,7 @@ func main() {
 
 	authMiddleware := middleware.NewAuthMiddleware(jwtManager, userRepo.ExistsByID)
 
-	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, eventLiveWSHandler, dashboardHandler, invitationCardHandler, authMiddleware)
+	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, eventLiveWSHandler, healthHandler, dashboardHandler, invitationCardHandler, authMiddleware)
 	muxRouter := router.SetupRoutes(uploadDir)
 	handler := middleware.RequestLogger(middleware.CORS(muxRouter))
 
