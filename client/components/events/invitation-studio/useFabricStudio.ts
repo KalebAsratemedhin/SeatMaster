@@ -3,6 +3,7 @@ import type { EventResponse, InvitationCardResponse } from "@/lib/api/eventsApi"
 import { ensureInvitationFontsLoaded } from "@/lib/invitationCardFonts";
 import { clearSnapGuides, setBrushStyle, snapMovingObject } from "@/lib/fabricInvitationActions";
 import { loadInvitationOntoCanvas } from "@/lib/loadInvitationOntoCanvas";
+import { linkedField, refreshLinkedText } from "./studioText";
 import type { BoardSize, FabricCanvas, FabricObject, Tool } from "./types";
 
 type UseFabricStudioArgs = {
@@ -109,6 +110,10 @@ export function useFabricStudio({
         canvas.on("path:created", onMod);
         canvas.on("object:moving", onMoving);
         canvas.on("mouse:up", () => clearSnapGuides(canvas));
+        // Typing into linked event text makes it the host's own words: stop syncing it.
+        canvas.on("text:changed", (e: { target?: FabricObject }) => {
+          if (e.target && linkedField(e.target)) e.target.set({ name: undefined });
+        });
 
         setReady(true);
         setInitError(null);
@@ -137,6 +142,7 @@ export function useFabricStudio({
       await runWithoutHistory(async () => {
         const result = await loadInvitationOntoCanvas(canvas, event, card ?? null);
         setBoardSize({ width: result.width, height: result.height });
+        refreshLinkedText(canvas, event);
         syncBackgroundControls();
         // Avoid caret/glyph overlap while editing text under canvas zoom.
         canvas.getObjects().forEach((o: FabricObject) => {

@@ -4,6 +4,7 @@ import {
   type PatternItem,
 } from "@/lib/invitationCardPatterns";
 import { stickerSrc, type StickerItem } from "@/lib/invitationCardStickers";
+import { FRAME_NAME_PREFIX, type CardFrame } from "@/lib/invitationCardFrames";
 
 /** eslint-disable @typescript-eslint/no-explicit-any — Fabric instances are dynamic-imported */
 
@@ -180,6 +181,56 @@ export async function createStickerObject(sticker: StickerItem) {
   }
   obj.setCoords?.();
   return obj;
+}
+
+/** The frame on the card, if any. */
+export function findFrameObject(canvas: any): any | null {
+  return canvas.getObjects().find((o: any) => typeof o.name === "string" && o.name.startsWith(FRAME_NAME_PREFIX)) ?? null;
+}
+
+/**
+ * Put a frame over the card background (replacing any frame already there), stretched to the
+ * artboard. Pass null to remove the frame. It sits just above background patterns, is locked,
+ * and only its drawn parts can be clicked, so the card underneath stays easy to work with.
+ */
+export async function applyFrame(canvas: any, frame: CardFrame | null, width: number, height: number) {
+  canvas
+    .getObjects()
+    .filter((o: any) => typeof o.name === "string" && o.name.startsWith(FRAME_NAME_PREFIX))
+    .forEach((o: any) => canvas.remove(o));
+  if (!frame) {
+    canvas.requestRenderAll();
+    return null;
+  }
+
+  const { loadSVGFromURL, util } = await import("fabric");
+  const parsed = await loadSVGFromURL(frame.src);
+  const objects = (parsed.objects || []).filter(Boolean) as any[];
+  if (objects.length === 0) throw new Error("Frame SVG produced no objects");
+  const group = util.groupSVGElements(objects, parsed.options) as any;
+
+  const vbW = Number(parsed.options?.width) || 500;
+  const vbH = Number(parsed.options?.height) || 700;
+  const sx = width / vbW;
+  const sy = height / vbH;
+  // The group's box is the drawing's bounds in SVG units; map it onto the artboard.
+  group.set({
+    originX: "left",
+    originY: "top",
+    left: (group.left ?? 0) * sx,
+    top: (group.top ?? 0) * sy,
+    scaleX: sx,
+    scaleY: sy,
+    name: `${FRAME_NAME_PREFIX}${frame.id}`,
+    perPixelTargetFind: true,
+  });
+  setObjectLocked(group, true);
+  group.setCoords();
+
+  const backdrops = canvas.getObjects().filter((o: any) => typeof o.name === "string" && o.name.startsWith(BACKDROP_PREFIX)).length;
+  canvas.insertAt(backdrops, group);
+  canvas.requestRenderAll();
+  return group;
 }
 
 export function cloneObjectJson(obj: any): Record<string, unknown> {
@@ -757,9 +808,10 @@ export function getLayerItems(canvas: any): LayerItem[] {
 }
 
 export function layerLabel(obj: any, index: number): string {
-  if (obj.name) {
+  if (obj.name && !String(obj.name).startsWith("event:")) {
     if (String(obj.name).startsWith("sticker:")) return String(obj.name).replace("sticker:", "Sticker ");
     if (String(obj.name).startsWith("upload:")) return String(obj.name).replace("upload:", "");
+    if (String(obj.name).startsWith(FRAME_NAME_PREFIX)) return "Frame";
     return String(obj.name);
   }
   if (obj.type === "textbox" || obj.type === "i-text" || obj.type === "text") {

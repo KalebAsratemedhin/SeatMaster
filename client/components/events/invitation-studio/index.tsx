@@ -16,7 +16,9 @@ import {
   applyVirtualTemplateToCanvas,
   documentFromFabricCanvas,
   type VirtualTemplateId,
+  parseCardDocument,
 } from "@/lib/invitationCardDocument";
+import { DEFAULT_SCENE, isDefaultScene, parseScene, type CardScene } from "@/lib/invitationScene";
 import {
   alignObjects,
   applyImageCrop,
@@ -47,7 +49,10 @@ import {
   readCanvasBackgroundColors,
   setObjectLocked,
   cloneObjectJson,
+  applyFrame,
+  findFrameObject,
 } from "@/lib/fabricInvitationActions";
+import { FRAME_NAME_PREFIX, FRAME_VIEWBOX, findFrame } from "@/lib/invitationCardFrames";
 import type { PatternItem } from "@/lib/invitationCardPatterns";
 import type { StickerItem } from "@/lib/invitationCardStickers";
 import { downloadInvitationCardPng } from "@/lib/renderInvitationCardPng";
@@ -70,12 +75,34 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Loader2 } from "lucide-react";
+
+const ROLE_TEXT: Record<TextRole, string> = {
+  heading: "Add a heading",
+  subheading: "Add a subheading",
+  body: "Add a line of body text",
+};
+const PALETTE_FALLBACK = ["#0f172a", "#ffffff", "#b45309", "#7c2d12", "#64748b", "#e7c48a"];
+const clampZoom = (z: number) => Math.min(2, Math.max(0.1, +z.toFixed(2)));
 import { toast } from "sonner";
+import { SelectionToolbar, SizePicker, ZoomBar } from "./StudioCanvasBars";
 import { StudioHeader } from "./StudioHeader";
 import { StudioInspector } from "./StudioInspector";
 import { StudioLibraryPanel, StudioLibraryRail } from "./StudioLibrary";
 import { StudioStage } from "./StudioStage";
-import type { BoardSize, FabricCanvas, FabricObject, LibraryPanel, Tool } from "./types";
+import {
+  EVENT_FIELDS,
+  FIELD_STYLE,
+  ROLE_STYLE,
+  cardPalette,
+  contrastText,
+  eventFieldText,
+  isTextObject,
+  linkName,
+  type EventField,
+  type FontPairing,
+  type TextRole,
+} from "./studioText";
+import type { BoardSize, FabricCanvas, FabricObject, LibraryPanel, SelectionActions, Tool } from "./types";
 import { useBoardResize } from "./useBoardResize";
 import { useFabricHistory } from "./useFabricHistory";
 import { useFabricStudio } from "./useFabricStudio";
@@ -127,18 +154,23 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
   const [downloading, setDownloading] = useState(false);
   const [stickerCat, setStickerCat] = useState<string>("all");
   const [stickerPack, setStickerPack] = useState<string>("all");
-  const [panel, setPanel] = useState<LibraryPanel>("templates");
+  const [panel, setPanel] = useState<LibraryPanel>("designs");
   const [libraryOpen, setLibraryOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  /** Below lg the settings panel is an overlay, closed until asked for. */
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  /** Once the host zooms or drags the card edges, stop auto-fitting. */
+  const fitLockedRef = useRef(false);
+  // Unsaved-changes tracking: every history change bumps editCount.
+  const [editCount, setEditCount] = useState(0);
+  const [savedCount, setSavedCount] = useState(0);
+  const dirty = editCount !== savedCount;
+  const bgPendingRef = useRef<Promise<unknown> | null>(null);
 
-  // Small screens: start with side panels closed and fit the artboard to the viewport.
+  // Small screens: start with the side panel closed.
   useLayoutEffect(() => {
     if (window.matchMedia("(min-width: 1024px)").matches) return;
     setLibraryOpen(false);
-    setInspectorOpen(false);
-    const available = window.innerWidth - 56 /* rail */ - 32 /* stage padding */;
-    const fit = Math.floor((available / CARD_ARTBOARD.width) * 20) / 20;
-    setZoom(Math.min(0.4, Math.max(0.2, fit)));
   }, []);
   const [patternCat, setPatternCat] = useState<string>("all");
   const [initError, setInitError] = useState<string | null>(null);
@@ -155,12 +187,12 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
   const [pendingTemplateId, setPendingTemplateId] = useState<VirtualTemplateId | null>(null);
 
   const refreshLayers = useCallback(() => setLayersTick((n) => n + 1), []);
-
+  const onStackChange = useCallback(() => {
+    setLayersTick((n) => n + 1);
+    setEditCount((n) => n + 1);
+  }, []);
   const { pushHistory, resetHistoryFromCanvas, undo, redo, runWithoutHistory, historyRef } =
-    useFabricHistory({
-      fabricRef,
-      onStackChange: refreshLayers,
-    });
+    useFabricHistory({ fabricRef, onStackChange });
 
   const refreshSelection = useCallback(
     (obj?: FabricObject | null, options?: { commit?: boolean }) => {
@@ -187,8 +219,6 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
   const handleSelectionFromCanvas = useCallback((obj: FabricObject | null) => {
     setSelected(obj);
     setInspectorRev((n) => n + 1);
-    // Below lg the inspector overlays the canvas — don't pop it over every tap.
-    if (obj && window.matchMedia("(min-width: 1024px)").matches) setInspectorOpen(true);
   }, []);
 
   useFabricStudio({
@@ -218,6 +248,40 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
     refreshLayers,
   });
 
+  // Backdrop behind the card on the guest page: the saved one until the host changes it.
+  const savedScene = useMemo(() => parseScene(parseCardDocument(card?.document)?.scene), [card?.document]);
+  const [sceneDraft, setSceneDraft] = useState<CardScene | null>(null);
+  const scene = sceneDraft ?? savedScene ?? DEFAULT_SCENE;
+  const [sceneUploading, setSceneUploading] = useState(false);
+
+  const changeScene = useCallback(
+    (patch: Partial<CardScene>) => {
+      setSceneDraft({ ...scene, ...patch });
+      setEditCount((n) => n + 1);
+    },
+    [scene]
+  );
+
+  const uploadScene = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        toast.error("Choose an image file.");
+        return;
+      }
+      setSceneUploading(true);
+      try {
+        const url = await uploadInvitationAsset(file, file.name || "backdrop.jpg");
+        changeScene({ image: url });
+      } catch {
+        toast.error("Couldn’t upload the photo. Try again.");
+      } finally {
+        setSceneUploading(false);
+      }
+    },
+    [changeScene]
+  );
+
   const snapshotDocument = useCallback(() => {
     const canvas = fabricRef.current;
     if (!canvas) return null;
@@ -225,8 +289,9 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
       ...documentFromFabricCanvas(canvas),
       width: boardSize.width,
       height: boardSize.height,
+      ...(isDefaultScene(scene) ? {} : { scene }),
     };
-  }, [boardSize.width, boardSize.height]);
+  }, [boardSize.width, boardSize.height, scene]);
 
   const handleUndo = useCallback(async () => {
     await undo();
@@ -270,6 +335,85 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
       addObjectAndSelect(obj);
     },
     [addObjectAndSelect, boardSize.height, boardSize.width]
+  );
+
+  const makeTextbox = useCallback(
+    async (text: string, style: (typeof ROLE_STYLE)[TextRole], extra?: Record<string, unknown>) => {
+      const fabric = await import("fabric");
+      const { widthShare, ...rest } = style;
+      return new fabric.Textbox(text, {
+        ...rest,
+        width: Math.round(boardSize.width * widthShare),
+        fill: contrastText(bgSolid),
+        textAlign: "center",
+        objectCaching: false,
+        ...extra,
+      });
+    },
+    [bgSolid, boardSize.width]
+  );
+
+  const addText = useCallback(
+    (role: TextRole) => void placeAtCenter(() => makeTextbox(ROLE_TEXT[role], ROLE_STYLE[role])),
+    [makeTextbox, placeAtCenter]
+  );
+
+  const addEventText = useCallback(
+    (field: EventField) => {
+      if (!event) return;
+      void placeAtCenter(() => makeTextbox(eventFieldText(event, field), FIELD_STYLE[field], { name: linkName(field) }));
+    },
+    [event, makeTextbox, placeAtCenter]
+  );
+
+  /** Stack every event detail down the card as linked text. */
+  const addAllEventText = useCallback(async () => {
+    const canvas = fabricRef.current;
+    if (!canvas || !event) return;
+    let y = boardSize.height * 0.14;
+    const gaps: Record<EventField, number> = { name: 56, date: 18, time: 56, venue: 56, message: 72, rsvp: 0 };
+    const added: FabricObject[] = [];
+    for (const f of EVENT_FIELDS) {
+      const obj = await makeTextbox(eventFieldText(event, f.id), FIELD_STYLE[f.id], { name: linkName(f.id) });
+      obj.set({ left: boardSize.width / 2, top: y, originX: "center", originY: "top" });
+      obj.setCoords();
+      canvas.add(obj);
+      added.push(obj);
+      y += (obj.height || 0) + gaps[f.id];
+    }
+    // Leave the block selected so it can be moved, grouped or deleted in one go.
+    const { ActiveSelection } = await import("fabric");
+    const selection = new ActiveSelection(added, { canvas });
+    canvas.setActiveObject(selection);
+    refreshSelection(selection, { commit: true });
+    setTool("select");
+  }, [boardSize.height, boardSize.width, event, makeTextbox, refreshSelection]);
+
+  const applyPairing = useCallback(
+    async (pairing: FontPairing) => {
+      const canvas = fabricRef.current;
+      if (!canvas) return;
+      const active = canvas.getActiveObject();
+      if (isTextObject(active)) {
+        const isHeading = (Number(active.fontSize) || 0) >= 40;
+        active.set({ fontStyle: "normal", fontWeight: "400", ...(isHeading ? pairing.heading : pairing.body) });
+        refreshSelection(active, { commit: true });
+        return;
+      }
+      const heading = await makeTextbox("Your heading", { ...ROLE_STYLE.heading, ...pairing.heading });
+      const body = await makeTextbox("A line of details", { ...ROLE_STYLE.body, ...pairing.body });
+      const gap = 24;
+      const top = boardSize.height / 2 - ((heading.height || 0) + gap + (body.height || 0)) / 2;
+      heading.set({ left: boardSize.width / 2, top, originX: "center", originY: "top" });
+      body.set({ left: boardSize.width / 2, top: top + (heading.height || 0) + gap, originX: "center", originY: "top" });
+      heading.setCoords();
+      body.setCoords();
+      canvas.add(heading, body);
+      canvas.setActiveObject(heading);
+      refreshSelection(heading, { commit: true });
+      setTool("select");
+    },
+    [boardSize.height, boardSize.width, makeTextbox, refreshSelection]
   );
 
   const handleToolClick = useCallback(
@@ -604,9 +748,49 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
     return ready ? getLayerItems(fabricRef.current) : [];
   }, [ready, layersTick]);
 
+  /** The frame on the card now (null when there is none). */
+  const frameId = useMemo(() => {
+    void layersTick;
+    const obj = ready ? findFrameObject(fabricRef.current) : null;
+    return obj ? String(obj.name).slice(FRAME_NAME_PREFIX.length) : null;
+  }, [ready, layersTick]);
+
+  const applyFrameToCard = useCallback(
+    async (id: string | null) => {
+      const canvas = fabricRef.current;
+      if (!canvas) return;
+      await runWithoutHistory(async () => {
+        await applyFrame(canvas, findFrame(id) ?? null, boardSize.width, boardSize.height);
+      });
+      canvas.discardActiveObject();
+      refreshSelection(null, { commit: true });
+    },
+    [boardSize.width, boardSize.height, refreshSelection, runWithoutHistory]
+  );
+
+  // Keep the frame stretched to the card when the card size changes.
+  useEffect(() => {
+    if (!ready) return;
+    const canvas = fabricRef.current;
+    const obj = canvas ? findFrameObject(canvas) : null;
+    const frame = obj ? findFrame(String(obj.name).slice(FRAME_NAME_PREFIX.length)) : undefined;
+    if (!obj || !frame) return;
+    const fits =
+      Math.abs(obj.scaleX - boardSize.width / FRAME_VIEWBOX.width) < 1e-3 &&
+      Math.abs(obj.scaleY - boardSize.height / FRAME_VIEWBOX.height) < 1e-3;
+    if (fits) return;
+    const t = window.setTimeout(() => {
+      void runWithoutHistory(async () => {
+        await applyFrame(canvas, frame, boardSize.width, boardSize.height);
+      }).then(() => pushHistory());
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [ready, boardSize.width, boardSize.height, pushHistory, runWithoutHistory]);
+
   const handleSave = useCallback(async () => {
     const canvas = fabricRef.current;
     if (!canvas) return;
+    const countAtSave = editCount;
     try {
       // Ensure no blob:/data: image srcs are persisted (invite page cannot load them).
       await persistEphemeralFabricImages(canvas, uploadInvitationAsset);
@@ -648,11 +832,12 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
           preview_url: previewUrl,
         },
       }).unwrap();
+      setSavedCount(countAtSave);
       toast.success("Invitation saved");
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
-  }, [eventId, snapshotDocument, upsertCard]);
+  }, [editCount, eventId, snapshotDocument, upsertCard]);
 
   const handleDownload = useCallback(async () => {
     if (downloading) return;
@@ -710,6 +895,57 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
     [libraryOpen, panel]
   );
 
+  /* ---------------------------------------------------------- zoom & size */
+
+  const fitZoom = useCallback(
+    (size: BoardSize = boardSize) => {
+      const el = stageRef.current;
+      if (!el) return;
+      const z = Math.min((el.clientWidth - 64) / size.width, (el.clientHeight - 80 - 96) / size.height);
+      setZoom(clampZoom(Math.floor(z * 100) / 100));
+    },
+    [boardSize]
+  );
+
+  // Fit the card to the stage until the host takes over the zoom.
+  useEffect(() => {
+    if (!ready || fitLockedRef.current) return;
+    const id = requestAnimationFrame(() => fitZoom());
+    return () => cancelAnimationFrame(id);
+  }, [ready, fitZoom]);
+
+  const setZoomManually = useCallback((z: number) => {
+    fitLockedRef.current = true;
+    setZoom(clampZoom(z));
+  }, []);
+
+  /* ---------------------------------------------------------- background */
+
+  const setBackground = useCallback((color: string) => {
+    setBgSolid(color);
+    bgPendingRef.current = setCanvasBackgroundSolid(fabricRef.current, color);
+  }, []);
+  const commitBackground = useCallback(() => {
+    void Promise.resolve(bgPendingRef.current).then(() => pushHistory());
+  }, [pushHistory]);
+
+  const palette = useMemo(() => {
+    void layersTick;
+    void inspectorRev;
+    const used = ready ? cardPalette(fabricRef.current, bgSolid) : [bgSolid];
+    return [...new Set([...used, ...PALETTE_FALLBACK])].slice(0, 9);
+  }, [ready, bgSolid, layersTick, inspectorRev]);
+
+  const applySize = useCallback(
+    (width: number, height: number) => {
+      applyBoardSize(width, height);
+      setEditCount((n) => n + 1);
+      fitLockedRef.current = false;
+      requestAnimationFrame(() => fitZoom({ width, height }));
+    },
+    [applyBoardSize, fitZoom]
+  );
+
   const applyFont = useCallback(
     async (family: string) => {
       const canvas = fabricRef.current;
@@ -746,6 +982,53 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
     duplicateSelected,
     deleteSelected,
   });
+
+  const selectionActions = useMemo<SelectionActions>(
+    () => ({
+      patch: patchActive,
+      commit: () => {
+        syncInspector();
+        pushHistory();
+      },
+      duplicate: () => void duplicateSelected(),
+      remove: deleteSelected,
+      toggleLock: toggleLockSelected,
+      bringFront: () => {
+        bringFront();
+        syncInspector();
+      },
+      sendBack: () => {
+        sendBack();
+        syncInspector();
+      },
+      bringForward,
+      sendBackward,
+      group: groupSelected,
+      ungroup: ungroupSelected,
+    }),
+    [
+      bringForward,
+      bringFront,
+      deleteSelected,
+      duplicateSelected,
+      groupSelected,
+      patchActive,
+      pushHistory,
+      sendBack,
+      sendBackward,
+      syncInspector,
+      toggleLockSelected,
+      ungroupSelected,
+    ]
+  );
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   useEffect(() => {
     if (!token) {
@@ -793,7 +1076,7 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
   const selectedObj = selected;
 
   return (
-    <div className="flex h-dvh flex-col bg-[#e8e4dc] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-dvh flex-col bg-[#efebe6] text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <input
         ref={photoCardInputRef}
         type="file"
@@ -807,11 +1090,10 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
 
       <StudioHeader
         eventId={eventId}
+        eventName={event.name}
         backHref={returnTo}
-        backLabel={returnTo ? "Wizard" : "Event"}
-        zoom={zoom}
-        onZoomOut={() => setZoom((z) => Math.max(0.2, +(z - 0.05).toFixed(2)))}
-        onZoomIn={() => setZoom((z) => Math.min(1, +(z + 0.05).toFixed(2)))}
+        backLabel={returnTo ? "wizard" : "event"}
+        dirty={dirty}
         inspectorOpen={inspectorOpen}
         onToggleInspector={() => setInspectorOpen((v) => !v)}
         onDownload={() => void handleDownload()}
@@ -819,31 +1101,33 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
         onSave={() => void handleSave()}
         isSaving={isSaving}
         ready={ready}
-        onUndo={() => void handleUndo()}
-        onRedo={() => void handleRedo()}
       />
 
       <div className="relative flex min-h-0 flex-1">
-        <StudioLibraryRail
-          panel={panel}
-          libraryOpen={libraryOpen}
-          tool={tool}
-          onOpenLibrary={openLibrary}
-          onSelectTool={() => void handleToolClick("select")}
-        />
+        <StudioLibraryRail panel={panel} libraryOpen={libraryOpen} onOpenLibrary={openLibrary} />
 
         {libraryOpen && (
           <StudioLibraryPanel
             panel={panel}
             tool={tool}
+            hasTextSelected={isTextObject(selectedObj)}
             stickerCat={stickerCat}
             stickerPack={stickerPack}
             patternCat={patternCat}
             brushColor={brushColor}
             brushWidth={brushWidth}
+            bgSolid={bgSolid}
+            bgGradFrom={bgGradFrom}
+            bgGradTo={bgGradTo}
+            palette={palette}
             fileInputRef={fileInputRef}
-            onCloseLibrary={() => setLibraryOpen(false)}
+            onClose={() => setLibraryOpen(false)}
             onToolClick={(t) => void handleToolClick(t)}
+            onAddText={addText}
+            onAddEventText={addEventText}
+            onAddAllEventText={() => void addAllEventText()}
+            onApplyPairing={(p) => void applyPairing(p)}
+            onApplyFont={(f) => void applyFont(f)}
             onStickerCat={setStickerCat}
             onStickerPack={setStickerPack}
             onPatternCat={setPatternCat}
@@ -853,52 +1137,73 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
             onPhotoAsCard={() => photoCardInputRef.current?.click()}
             onAddSticker={addSticker}
             onApplyPattern={applyPattern}
-            onApplyFont={applyFont}
             onApplyTemplate={requestApplyTemplate}
+            frameId={frameId}
+            scene={scene}
+            sceneUploading={sceneUploading}
+            onSceneChange={changeScene}
+            onSceneUpload={(f) => void uploadScene(f)}
+            onApplyFrame={(id) => void applyFrameToCard(id)}
+            onBgSolid={setBackground}
+            onBgSolidCommit={commitBackground}
+            onBgGradFrom={setBgGradFrom}
+            onBgGradTo={setBgGradTo}
+            onBgGradient={(kind) => {
+              void setCanvasBackgroundGradient(fabricRef.current, bgGradFrom, bgGradTo, kind).then(() => pushHistory());
+            }}
           />
         )}
 
         <StudioStage
+          scene={isDefaultScene(scene) ? null : scene}
+          stageRef={stageRef}
           canvasRef={canvasRef}
           boardSize={boardSize}
           zoom={zoom}
           ready={ready}
           initError={initError}
           onClearSelection={clearSelection}
-          onResizeHandlePointerDown={onResizeHandlePointerDown}
+          onResizeHandlePointerDown={(h) => {
+            const down = onResizeHandlePointerDown(h);
+            return (e) => {
+              fitLockedRef.current = true;
+              down(e);
+            };
+          }}
           onResizeHandlePointerMove={onResizeHandlePointerMove}
-          onResizeHandlePointerUp={onResizeHandlePointerUp}
+          onResizeHandlePointerUp={(e) => {
+            onResizeHandlePointerUp(e);
+            setEditCount((n) => n + 1);
+          }}
+          topBar={
+            selectedObj && tool === "select" ? (
+              <SelectionToolbar key={inspectorRev} selected={selectedObj} palette={palette} actions={selectionActions} />
+            ) : (
+              <SizePicker boardSize={boardSize} onApply={applySize} />
+            )
+          }
+          bottomBar={
+            <ZoomBar
+              zoom={zoom}
+              onZoom={setZoomManually}
+              onFit={() => {
+                fitLockedRef.current = false;
+                fitZoom();
+              }}
+              onUndo={() => void handleUndo()}
+              onRedo={() => void handleRedo()}
+            />
+          }
         />
 
         <StudioInspector
           open={inspectorOpen}
-          boardSize={boardSize}
-          applyBoardSize={applyBoardSize}
-          pushHistory={pushHistory}
-          bgSolid={bgSolid}
-          setBgSolid={setBgSolid}
-          bgGradFrom={bgGradFrom}
-          bgGradTo={bgGradTo}
-          setBgGradFrom={setBgGradFrom}
-          setBgGradTo={setBgGradTo}
-          onBgSolidChange={(color) => {
-            setBgSolid(color);
-            void setCanvasBackgroundSolid(fabricRef.current, color);
-            pushHistory();
-          }}
-          onBgGradientLinear={() => {
-            void setCanvasBackgroundGradient(fabricRef.current, bgGradFrom, bgGradTo, "linear").then(
-              () => pushHistory()
-            );
-          }}
-          onBgGradientRadial={() => {
-            void setCanvasBackgroundGradient(fabricRef.current, bgGradFrom, bgGradTo, "radial").then(
-              () => pushHistory()
-            );
-          }}
-          layers={layers}
+          onClose={() => setInspectorOpen(false)}
           selected={selectedObj}
           inspectorRev={inspectorRev}
+          palette={palette}
+          actions={selectionActions}
+          layers={layers}
           onSelectLayer={(object) => {
             selectLayerObject(fabricRef.current, object);
             refreshSelection(object);
@@ -907,30 +1212,25 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
             moveLayer(fabricRef.current, object, dir);
             pushHistory();
           }}
-          bringForward={bringForward}
-          sendBackward={sendBackward}
-          bringFront={bringFront}
-          sendBack={sendBack}
-          duplicateSelected={duplicateSelected}
-          groupSelected={groupSelected}
-          ungroupSelected={ungroupSelected}
-          toggleLockSelected={toggleLockSelected}
-          deleteSelected={deleteSelected}
-          patchActive={patchActive}
-          syncInspector={syncInspector}
+          onToggleLayerLock={(object) => {
+            setObjectLocked(object, !isObjectLocked(object));
+            fabricRef.current?.requestRenderAll();
+            pushHistory();
+            if (object === selectedObj) syncInspector();
+          }}
+          boardSize={boardSize}
+          onApplySize={applySize}
+          bgSolid={bgSolid}
+          onBgSolid={setBackground}
+          onBgSolidCommit={commitBackground}
+          onOpenBackground={() => openLibrary("background")}
           fillGradFrom={fillGradFrom}
           fillGradTo={fillGradTo}
           setFillGradFrom={setFillGradFrom}
           setFillGradTo={setFillGradTo}
-          onFillGradientLinear={() => {
+          onFillGradient={(kind) => {
             if (!selectedObj) return;
-            void applyObjectGradientFill(selectedObj, "linear", fillGradFrom, fillGradTo).then(() =>
-              refreshSelection(selectedObj, { commit: true })
-            );
-          }}
-          onFillGradientRadial={() => {
-            if (!selectedObj) return;
-            void applyObjectGradientFill(selectedObj, "radial", fillGradFrom, fillGradTo).then(() =>
+            void applyObjectGradientFill(selectedObj, kind, fillGradFrom, fillGradTo).then(() =>
               refreshSelection(selectedObj, { commit: true })
             );
           }}
@@ -954,13 +1254,7 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
           }}
           onShadowToggle={(enabled) => {
             if (!selectedObj) return;
-            applyShadow(selectedObj, {
-              enabled,
-              blur: 12,
-              offsetX: 4,
-              offsetY: 4,
-              color: "rgba(0,0,0,0.35)",
-            });
+            applyShadow(selectedObj, { enabled, blur: 12, offsetX: 4, offsetY: 4, color: "rgba(0,0,0,0.35)" });
             refreshSelection(selectedObj, { commit: true });
           }}
           onStrokeDash={(style) => {
@@ -970,17 +1264,13 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
           }}
           onImageFilter={(filter) => {
             if (!selectedObj) return;
-            void applyImageFilter(selectedObj, filter).then(() =>
-              refreshSelection(selectedObj, { commit: true })
-            );
+            void applyImageFilter(selectedObj, filter).then(() => refreshSelection(selectedObj, { commit: true }));
           }}
           cropInset={cropInset}
           setCropInset={setCropInset}
           onApplyCrop={() => {
             if (!selectedObj) return;
-            void applyImageCrop(selectedObj, cropInset).then(() =>
-              refreshSelection(selectedObj, { commit: true })
-            );
+            void applyImageCrop(selectedObj, cropInset).then(() => refreshSelection(selectedObj, { commit: true }));
           }}
           onClearCrop={() => {
             if (!selectedObj) return;
@@ -1005,8 +1295,7 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Replace current design?</AlertDialogTitle>
             <AlertDialogDescription>
-              Applying this starter will replace everything on the artboard. This cannot be undone
-              except with Undo after apply.
+              This design replaces everything on the card. You can bring your current design back with Undo.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

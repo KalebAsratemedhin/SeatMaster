@@ -1,27 +1,22 @@
 "use client";
 
 import Link from "next/link";
+import { ChevronDown, ChevronLeft, Download, Eye, Loader2, PanelRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Logo } from "@/components/ui/logo";
 import {
-  ArrowLeft,
-  Download,
-  Loader2,
-  PanelRight,
-  Redo2,
-  Undo2,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 type StudioHeaderProps = {
   eventId: string;
-  /** When opened from create wizard, return here instead of the event page. */
+  eventName: string;
+  /** When opened from the create wizard, go back there instead of the event page. */
   backHref?: string | null;
   backLabel?: string;
-  zoom: number;
-  onZoomOut: () => void;
-  onZoomIn: () => void;
+  dirty: boolean;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onDownload: () => void;
@@ -29,17 +24,14 @@ type StudioHeaderProps = {
   onSave: () => void;
   isSaving: boolean;
   ready: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
 };
 
 export function StudioHeader({
   eventId,
+  eventName,
   backHref,
   backLabel,
-  zoom,
-  onZoomOut,
-  onZoomIn,
+  dirty,
   inspectorOpen,
   onToggleInspector,
   onDownload,
@@ -47,84 +39,75 @@ export function StudioHeader({
   onSave,
   isSaving,
   ready,
-  onUndo,
-  onRedo,
 }: StudioHeaderProps) {
   const eventBack = backHref?.startsWith("/") ? backHref : `/events/${eventId}`;
+  const status = isSaving ? "Saving…" : dirty ? "Unsaved changes" : "All changes saved";
+
   return (
-    <header className="z-20 flex h-14 shrink-0 items-center gap-2 border-b border-black/5 bg-[#f7f4ee]/95 px-2 font-sans backdrop-blur sm:gap-7 sm:px-7 dark:border-white/10 dark:bg-slate-900/95">
+    <header className="z-20 flex h-[60px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
       <Link
-        href="/dashboard"
-        className="hidden shrink-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]/50 sm:block"
-        aria-label="SeatMaster home"
+        href={eventBack}
+        className="flex min-w-0 items-center gap-2.5 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]/50"
+        aria-label={`Back to ${backLabel || "event"}`}
       >
-        <Logo />
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+          <ChevronLeft className="size-4" />
+        </span>
+        <span className="min-w-0 leading-tight">
+          <span className="block text-[11px] text-slate-500">Invitation card</span>
+          <span className="block max-w-[38vw] truncate text-sm font-semibold text-[var(--brand-navy)] sm:max-w-xs dark:text-white">
+            {eventName}
+          </span>
+        </span>
       </Link>
 
-      <div className="hidden h-5 w-px shrink-0 bg-slate-300/80 sm:block dark:bg-slate-700" />
+      <span className="ml-2 hidden items-center gap-1.5 text-[13px] text-slate-500 md:inline-flex" aria-live="polite">
+        <span className={`size-1.5 rounded-full ${dirty || isSaving ? "bg-amber-500" : "bg-emerald-500"}`} />
+        {status}
+      </span>
 
-      <div className="flex items-center gap-4 sm:gap-5">
-        <Button
-          variant="ghost"
-          size="sm"
-          asChild
-          className="gap-2 px-2 sm:px-3 font-sans text-slate-700 dark:text-slate-200"
-        >
-          <Link href={eventBack}>
-            <ArrowLeft className="size-4" />
-            <span className="hidden sm:inline">{backLabel || "Event"}</span>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <Button variant="ghost" size="sm" asChild className="hidden h-9 rounded-xl text-slate-700 lg:inline-flex dark:text-slate-200">
+          <Link href={`/invite/${eventId}`} target="_blank">
+            <Eye className="size-4" />
+            Preview as guest
           </Link>
         </Button>
-        <p className="hidden text-sm font-medium text-slate-600 md:block dark:text-slate-300">
-          Invitation studio
-        </p>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-0.5 rounded-full sm:ml-1 bg-white/70 p-1 shadow-sm ring-1 ring-black/5 dark:bg-slate-800/80 dark:ring-white/10">
-        <Button variant="ghost" size="icon" className="size-8 rounded-full" onClick={onUndo} title="Undo">
-          <Undo2 className="size-3.5" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="h-9 rounded-xl" disabled={downloading || !ready}>
+              {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+              <span className="hidden sm:inline">Download</span>
+              <ChevronDown className="hidden size-3.5 text-slate-400 sm:block" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onSelect={onDownload}>
+              <Download className="size-4" />
+              PNG image
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="lg:hidden">
+              <Link href={`/invite/${eventId}`} target="_blank">
+                <Eye className="size-4" />
+                Preview as guest
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button size="sm" className="h-9 rounded-xl px-4" onClick={onSave} disabled={isSaving || !ready}>
+          {isSaving && <Loader2 className="size-4 animate-spin" />}
+          Save card
         </Button>
-        <Button variant="ghost" size="icon" className="size-8 rounded-full" onClick={onRedo} title="Redo">
-          <Redo2 className="size-3.5" />
-        </Button>
-        <div className="mx-1.5 hidden h-4 w-px bg-slate-200 sm:block dark:bg-slate-600" />
-        <Button variant="ghost" size="icon" className="hidden size-8 rounded-full sm:inline-flex" onClick={onZoomOut}>
-          <ZoomOut className="size-3.5" />
-        </Button>
-        <span className="hidden w-10 text-center text-[11px] tabular-nums text-slate-500 sm:inline">
-          {Math.round(zoom * 100)}%
-        </span>
-        <Button variant="ghost" size="icon" className="hidden size-8 rounded-full sm:inline-flex" onClick={onZoomIn}>
-          <ZoomIn className="size-3.5" />
-        </Button>
-      </div>
-
-      <div className="flex-1" />
-
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-4">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="size-8"
-          title={inspectorOpen ? "Hide inspector" : "Show inspector"}
+          className="size-9 rounded-xl lg:hidden"
+          title={inspectorOpen ? "Hide settings" : "Show settings"}
+          aria-pressed={inspectorOpen}
           onClick={onToggleInspector}
         >
           <PanelRight className="size-4" />
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 bg-white/80 font-sans"
-          onClick={onDownload}
-          disabled={downloading}
-        >
-          {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-          <span className="hidden md:inline">PNG</span>
-        </Button>
-        <Button size="sm" className="h-8 font-sans" onClick={onSave} disabled={isSaving || !ready}>
-          {isSaving ? <Loader2 className="mr-1 size-4 animate-spin" /> : null}
-          Save
         </Button>
       </div>
     </header>

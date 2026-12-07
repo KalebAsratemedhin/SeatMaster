@@ -2,7 +2,6 @@
 
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import { useSelector } from "react-redux";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -35,11 +34,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Pencil, Trash2, MapPin, Calendar, Users, Clock, Table2, Plus, Loader2, Share2, MessageSquare, Send, ArrowLeft, Reply, MoreHorizontal, ImageIcon } from "lucide-react";
+import { Pencil, Trash2, MapPin, Calendar, Clock, Table2, Plus, Loader2, MessageSquare, Send, ArrowLeft, Reply, Eye, Check, Share2 } from "lucide-react";
 import { SeatingChartFloor } from "@/components/events/seating-chart-floor";
-import { EventInvitesPanel } from "@/components/events/event-invites-panel";
-import { EventOrganizerAnalytics } from "@/components/events/event-organizer-analytics";
+import { EventGuestList } from "@/components/events/event-guest-list";
+import { InviteGuestsDialog } from "@/components/events/invite-guests-dialog";
+import {
+  EventCardPreview,
+  LatestReplies,
+  RepliesSummary,
+  WhenWhereCard,
+  eventCountdown,
+} from "@/components/events/event-organizer-overview";
 import { InviteDeliveryIssues } from "@/components/events/invite-delivery-issues";
+import { EventSetupChecklist } from "@/components/events/event-setup-checklist";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -49,24 +56,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { getInitialsFromName } from "@/lib/user-display";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { formatEventDate, formatEventTimeRange } from "@/lib/eventDateTime";
+import { formatEventDateLong, formatEventTimeRange } from "@/lib/eventDateTime";
 
-const EventLocationMapDynamic = dynamic(
-  () =>
-    import("@/components/map/event-location-map").then((m) => ({
-      default: m.EventLocationMap,
-    })),
-  { ssr: false }
-);
 
 export default function EventDetailPage() {
   const params = useParams();
@@ -85,6 +78,8 @@ export default function EventDetailPage() {
   const [shareCopied, setShareCopied] = useState(false);
   type TabId = "comments" | "chats" | "seating" | "invites";
   const [activeTab, setActiveTab] = useState<TabId>("invites");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
 
   const eventReady = Boolean(event);
   const isOwner = Boolean(user && event && event.owner_id === user.id);
@@ -285,157 +280,197 @@ export default function EventDetailPage() {
     );
   }
 
-  const confirmedCount = invites.filter((i) => i.status === "confirmed").length;
-  const responseRate =
-    invites.length > 0 ? Math.round((confirmedCount / invites.length) * 100) : 0;
+  const countdown = eventCountdown(event.event_date);
+  const invitePath = `/invite/${id}`;
+  const handleShare = () => {
+    if (typeof window === "undefined") return;
+    navigator.clipboard.writeText(`${window.location.origin}${invitePath}`);
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 2000);
+  };
 
-  const tabBtn = (id: TabId, label: string) => (
-    <button
-      key={id}
-      type="button"
-      onClick={() => setActiveTab(id)}
-      className={`px-5 py-3.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-        activeTab === id
-          ? "border-primary text-primary bg-primary/10"
-          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-      }`}
-    >
-      {label}
-    </button>
-  );
+  const tabs: { id: TabId; label: string; count?: string | number }[] = [
+    { id: "invites", label: "Guests", count: invitesTotal },
+    { id: "seating", label: "Seating", count: seating.length ? `${seating.length} ${seating.length === 1 ? "table" : "tables"}` : undefined },
+    { id: "comments", label: "Comments", count: commentsData?.total || undefined },
+    { id: "chats", label: "Messages", count: chatThreads.length || undefined },
+  ];
+
+  const iconBtn =
+    "flex size-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:text-[var(--brand-navy)] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-white";
 
   return (
     <div className="text-foreground">
-      <div className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-5 lg:px-2 lg:py-6">
-        <div className="flex flex-col gap-8 lg:flex-row lg:gap-10">
-          <div className="min-w-0 flex-1">
-            <nav className="mb-6 text-sm text-muted-foreground">
-              <Link
-                href={token ? "/events/discover?mine=1" : "/discover"}
-                className="transition-colors hover:text-foreground"
-              >
-                Events
-              </Link>
-              <span className="mx-2">/</span>
-              <span className="truncate font-medium text-foreground">{event.name}</span>
-            </nav>
+      <div className="mx-auto w-full max-w-7xl pb-10">
+        <nav className="flex min-w-0 items-center gap-2 text-[13px] text-slate-500">
+          <Link href="/events/discover" className="transition-colors hover:text-[var(--brand-navy)] dark:hover:text-white">
+            Events
+          </Link>
+          <span aria-hidden>/</span>
+          <Link href="/events/discover?mine=1" className="transition-colors hover:text-[var(--brand-navy)] dark:hover:text-white">
+            My events
+          </Link>
+          <span aria-hidden>/</span>
+          <span className="truncate font-medium text-[var(--brand-navy)] dark:text-white">{event.name}</span>
+        </nav>
 
-            <section className="mb-8">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary/70">
-                    Organizer
-                  </p>
-                  <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight md:text-4xl">
-                    {event.name}
-                  </h1>
-                </div>
-                {isOwner && token && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="mt-1 size-9 shrink-0 rounded-xl"
-                        aria-label="Event actions"
-                      >
-                        <MoreHorizontal className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="z-[9999] w-48">
-                      <DropdownMenuItem asChild>
-                        <Link href={`/events/${event.id}/edit`}>
-                          <Pencil className="size-4" />
-                          Edit event
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
-                        <Link href={`/events/${event.id}/invitation-card`}>
-                          <ImageIcon className="size-4" />
-                          Invitation card
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        disabled={isDeleting}
-                        onSelect={() => setDeleteDialogOpen(true)}
-                      >
-                        <Trash2 className="size-4" />
-                        Delete event
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span className="capitalize">{event.event_type}</span>
-                <span aria-hidden>·</span>
+        {/* Header: the card, the essentials, the replies */}
+        <section className="mt-6 grid gap-x-9 gap-y-8 md:grid-cols-[148px_minmax(0,1fr)] lg:grid-cols-[160px_minmax(0,1fr)_320px]">
+          <div className="group/card relative hidden self-start md:block">
+            <EventCardPreview event={event} />
+            {/* Card actions drop in on hover (or keyboard focus). */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-stretch gap-1.5 px-3 pt-3 opacity-0 transition-all duration-200 -translate-y-2 group-hover/card:pointer-events-auto group-hover/card:translate-y-0 group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:translate-y-0 group-focus-within/card:opacity-100">
+              <Link
+                href={invitePath}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-white/95 text-[13px] font-semibold text-[var(--brand-navy)] shadow-md ring-1 ring-black/5 backdrop-blur transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]"
+              >
+                <Eye className="size-3.5" />
+                Preview
+              </Link>
+              <Link
+                href={`/events/${event.id}/invitation-card`}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[var(--brand-navy)]/95 text-[13px] font-semibold text-white shadow-md backdrop-blur transition-colors hover:bg-[var(--brand-navy)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]"
+              >
+                <Pencil className="size-3.5" />
+                Edit
+              </Link>
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 pt-1.5 text-[11px]">
+              {event.event_type && (
+                <span className="font-semibold uppercase tracking-[0.18em] text-[var(--brand-amber)]">{event.event_type}</span>
+              )}
+              <span
+                className={`rounded-full px-2 py-0.5 font-semibold capitalize ${
+                  event.visibility === "private"
+                    ? "bg-primary/10 text-primary"
+                    : "bg-[var(--brand-navy)] text-white dark:bg-white dark:text-[var(--brand-navy)]"
+                }`}
+              >
+                {event.visibility}
+              </span>
+              {countdown && (
+                <span className="rounded-full bg-[var(--brand-amber-light)] px-2 py-0.5 font-semibold text-[var(--brand-amber)]">
+                  {countdown}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button type="button" onClick={handleShare} title={shareCopied ? "Link copied" : "Copy invite link"} aria-label={shareCopied ? "Invite link copied" : "Copy invite link"} className={iconBtn}>
+                {shareCopied ? <Check className="size-4 text-emerald-600" /> : <Share2 className="size-4" />}
+              </button>
+              <Link href={`/events/${event.id}/edit`} title="Edit details" aria-label="Edit event details" className={iconBtn}>
+                <Pencil className="size-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setDeleteDialogOpen(true)}
+                disabled={isDeleting}
+                title="Delete event"
+                aria-label="Delete event"
+                className={`${iconBtn} hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:hover:border-red-900 dark:hover:bg-red-950`}
+              >
+                <Trash2 className="size-4" />
+              </button>
+            </div>
+            </div>
+            <h1 className="mt-2.5 font-display text-3xl font-semibold leading-tight tracking-tight text-[var(--brand-navy)] dark:text-white md:text-[2.4rem]">
+              {event.name}
+            </h1>
+            <div className="mt-3.5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-300">
+              <span className="inline-flex items-center gap-2">
+                <Calendar className="size-4 text-slate-400" />
+                {formatEventDateLong(event.event_date)}
+              </span>
+              {event.start_time && (
+                <span className="inline-flex items-center gap-2">
+                  <Clock className="size-4 text-slate-400" />
+                  {formatEventTimeRange(event.start_time, event.end_time)}
+                </span>
+              )}
+              {event.location && (
+                <span className="inline-flex items-center gap-2">
+                  <MapPin className="size-4 text-slate-400" />
+                  {event.location}
+                </span>
+              )}
+            </div>
+            {event.message ? (
+              <p className="mt-4 max-w-2xl whitespace-pre-wrap leading-relaxed text-slate-600 dark:text-slate-400">
+                {event.message}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="md:col-span-2 lg:col-span-1">
+            <RepliesSummary invites={invites} invitesTotal={invitesTotal} seating={seating} />
+          </div>
+        </section>
+
+        <div className="mt-8 empty:hidden">
+          <EventSetupChecklist
+            event={event}
+            invitesTotal={invitesTotal}
+            tablesCount={seating.length}
+            onInvite={() => setInviteOpen(true)}
+            onOpenSeating={() => {
+              setActiveTab("seating");
+              requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+            }}
+          />
+        </div>
+
+        <div className="mt-8 empty:hidden">
+          <InviteDeliveryIssues eventId={id} />
+        </div>
+
+        {/* Tabs */}
+        <div ref={tabsRef} className="mt-8 flex scroll-mt-4 gap-7 overflow-x-auto border-b border-slate-200 dark:border-slate-800" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 pb-3 text-[15px] font-semibold transition-colors ${
+                activeTab === t.id
+                  ? "border-[var(--brand-navy)] text-[var(--brand-navy)] dark:border-white dark:text-white"
+                  : "border-transparent text-slate-500 hover:text-[var(--brand-navy)] dark:hover:text-white"
+              }`}
+            >
+              {t.label}
+              {t.count !== undefined && (
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
-                    event.visibility === "private"
-                      ? "bg-primary/10 text-primary"
-                      : "bg-foreground text-background"
+                  className={`rounded-full px-1.5 py-px text-[11px] font-semibold tabular-nums ${
+                    activeTab === t.id
+                      ? "bg-[var(--brand-navy)] text-white dark:bg-white dark:text-[var(--brand-navy)]"
+                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                   }`}
                 >
-                  {event.visibility}
+                  {t.count}
                 </span>
-              </div>
-              {event.message ? (
-                <p className="mt-5 max-w-2xl whitespace-pre-wrap text-muted-foreground leading-relaxed">
-                  {event.message}
-                </p>
-              ) : null}
-              {(() => {
-                const invitePath = `/invite/${id}`;
-                const handleShare = () => {
-                  if (typeof window !== "undefined" && typeof navigator !== "undefined") {
-                    const url = `${window.location.origin}${invitePath}`;
-                    navigator.clipboard.writeText(url);
-                    setShareCopied(true);
-                    setTimeout(() => setShareCopied(false), 2000);
-                  }
-                };
-                return (
-                  <div className="mt-6 flex flex-wrap items-center gap-3">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-2 rounded-xl"
-                      onClick={handleShare}
-                    >
-                      <Share2 className="size-4" />
-                      {shareCopied ? "Copied invite link" : "Share invitation"}
-                    </Button>
-                    <Button asChild variant="ghost" size="sm" className="rounded-xl">
-                      <Link href={invitePath}>Preview card</Link>
-                    </Button>
-                  </div>
-                );
-              })()}
-            </section>
+              )}
+            </button>
+          ))}
+        </div>
 
-            {isOwner && token && (
-              <div className="mb-8 space-y-4">
-                <InviteDeliveryIssues eventId={id} />
-                <EventOrganizerAnalytics
-                  invites={invites}
-                  invitesTotal={invitesTotal}
-                  seating={seating}
-                  onOpenInvites={() => setActiveTab("invites")}
-                />
-              </div>
+        <div className={`mt-6 grid items-start gap-8 ${activeTab === "seating" ? "" : "lg:grid-cols-[minmax(0,1fr)_320px]"}`}>
+          <div className="min-w-0">
+            {activeTab === "invites" && (
+              <EventGuestList
+                invites={invites}
+                seatIdToLabel={seatIdToLabel}
+                eventName={event.name}
+                onInvite={() => setInviteOpen(true)}
+                onOpenSeating={() => setActiveTab("seating")}
+              />
             )}
-
-            <div className="overflow-hidden rounded-2xl bg-card/80 ring-1 ring-border backdrop-blur-sm">
-              <div className="flex overflow-x-auto border-b border-border">
-                {isOwner && token && tabBtn("invites", "Invites")}
-                {token && tabBtn("seating", "Seating")}
-                {tabBtn("comments", "Comments")}
-                {token && (isOwner || currentThread) && tabBtn("chats", "Chat")}
-              </div>
-              <div className="p-0">
+            {activeTab !== "invites" && (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/60">
                 {activeTab === "comments" && (
             <section className="rounded-none border-0 overflow-visible bg-transparent backdrop-blur-none">
               <div className="px-6 py-5 border-b border-slate-200/80 dark:border-slate-700/80">
@@ -693,11 +728,11 @@ export default function EventDetailPage() {
                   isOwner ? (
                   <div className="rounded-none border-0 overflow-visible bg-transparent backdrop-blur-none">
                 <div className="px-6 py-5 border-b border-gray-200 dark:border-gray-800">
-                  <h2 className="text-2xl font-black leading-tight tracking-tight text-[#111418] dark:text-white flex items-center gap-2">
-                    <Table2 className="size-6 text-[var(--primary)]" />
+                  <h2 className="text-lg font-semibold text-[var(--brand-navy)] dark:text-white flex items-center gap-2">
+                    <Table2 className="size-5 text-[var(--primary)]" />
                     Seating Arrangement
                   </h2>
-                  <p className="text-[#617589] text-sm mt-1">
+                  <p className="text-slate-500 text-sm mt-0.5">
                     Add tables or sitting areas below; guests can pick a seat when they RSVP.
                   </p>
                 </div>
@@ -867,83 +902,20 @@ export default function EventDetailPage() {
                   </div>
                   )
                 )}
-                {activeTab === "invites" && isOwner && token && (
-                  <div className="px-4 py-6 sm:px-6">
-                    <EventInvitesPanel eventId={id} seatIdToLabel={seatIdToLabel} />
-                  </div>
-                )}
               </div>
-            </div>
+            )}
           </div>
 
-          <aside className="shrink-0 lg:w-80">
-            <div className="sticky top-24 space-y-5">
-              <div className="space-y-4 rounded-2xl bg-card/80 p-5 ring-1 ring-border backdrop-blur-sm">
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                    <Calendar className="size-4" />
-                  </div>
-                  <span className="text-sm font-medium text-foreground">
-                    {formatEventDate(event.event_date)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                    <Clock className="size-4" />
-                  </div>
-                  <span className="text-sm font-medium text-foreground">
-                    {formatEventTimeRange(event.start_time, event.end_time)}
-                  </span>
-                </div>
-                {event.location ? (
-                  <div className="flex items-start gap-3 text-muted-foreground">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                      <MapPin className="size-4" />
-                    </div>
-                    <span className="text-sm font-medium text-foreground">{event.location}</span>
-                  </div>
-                ) : null}
-              </div>
-
-              {(event.latitude !== 0 || event.longitude !== 0) && (
-                <div className="relative z-0 overflow-hidden rounded-2xl ring-1 ring-border">
-                  <EventLocationMapDynamic
-                    latitude={event.latitude}
-                    longitude={event.longitude}
-                    location={event.location || undefined}
-                    height="220px"
-                  />
-                </div>
-              )}
-
-              {isOwner && token && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("invites")}
-                  className="w-full rounded-2xl bg-card p-4 text-left ring-1 ring-border transition hover:bg-muted/40"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10">
-                      <Users className="size-4 text-primary" />
-                    </div>
-                    <div>
-                      <p className="font-display text-lg font-semibold tabular-nums text-foreground">
-                        {invitesTotal}
-                        <span className="ml-2 text-sm font-normal text-muted-foreground">
-                          invited
-                        </span>
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {confirmedCount} confirmed · {responseRate}% of list
-                      </p>
-                    </div>
-                  </div>
-                </button>
-              )}
-            </div>
-          </aside>
+          {activeTab !== "seating" && (
+            <aside className="space-y-4 lg:sticky lg:top-4">
+              <WhenWhereCard event={event} />
+              <LatestReplies invites={invites} />
+            </aside>
+          )}
         </div>
       </div>
+
+      <InviteGuestsDialog eventId={id} invites={invites} open={inviteOpen} onOpenChange={setInviteOpen} />
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>

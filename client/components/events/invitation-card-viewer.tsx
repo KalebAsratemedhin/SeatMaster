@@ -14,16 +14,18 @@ type InvitationCardViewerProps = {
   maxWidth?: number;
   maxHeight?: number;
   className?: string;
+  /** Called once the card has finished drawing (or fell back to its preview image). */
+  onReady?: () => void;
 };
 
-function fitScale(artW: number, artH: number, maxWidth: number, maxHeight?: number) {
+export function fitScale(artW: number, artH: number, maxWidth: number, maxHeight?: number) {
   const byW = maxWidth / artW;
   if (maxHeight == null) return Math.min(1, byW);
   const byH = maxHeight / artH;
   return Math.min(1, byW, byH);
 }
 
-function artboardSize(card?: InvitationCardResponse | null) {
+export function artboardSize(card?: InvitationCardResponse | null) {
   const doc = card ? parseCardDocument(card.document) : null;
   return {
     width: doc?.width || CARD_ARTBOARD.width,
@@ -66,6 +68,7 @@ export function InvitationCardViewer({
   maxWidth = 420,
   maxHeight,
   className = "",
+  onReady,
 }: InvitationCardViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fabricRef = useRef<import("fabric").StaticCanvas | null>(null);
@@ -76,6 +79,12 @@ export function InvitationCardViewer({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   const [usePreview, setUsePreview] = useState(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+
+  useEffect(() => {
+    if (ready || error) onReadyRef.current?.();
+  }, [ready, error]);
 
   const previewUrl = card?.preview_url || null;
   const doc = card ? parseCardDocument(card.document) : null;

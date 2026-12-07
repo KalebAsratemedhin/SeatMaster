@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 700" width="500" height="700">
+  <defs>
+    <!-- Metallic Gold Gradient (edit stop colors to change theme) -->
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#b8892b" />
+      <stop offset="25%" stop-color="#e5c158" />
+      <stop offset="50%" stop-color="#f7e39c" />
+      <stop offset="75%" stop-color="#cfa03c" />
+      <stop offset="100%" stop-color="#9e721e" />
+    </linearGradient>
+
+    <!-- Subtle Drop Shadow -->
+    <filter id="softShadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#5c461a" flood-opacity="0.18" />
+    </filter>
+
+    <!-- Reusable Symmetrical Corner Flourish -->
+    <g id="corner-ornament">
+      <!-- Diagonal Corner Leaf / Bud -->
+      <path d="M 10,10 C 16,10 22,16 22,22 C 16,22 10,16 10,10 Z" fill="url(#goldGrad)" />
+      <path d="M 23,23 C 30,27 38,33 44,44 C 33,38 27,30 23,23 Z" fill="url(#goldGrad)" />
+      <path d="M 27,20 C 35,18 41,22 43,29 C 36,28 30,24 27,20 Z" fill="url(#goldGrad)" opacity="0.85" />
+      <path d="M 20,27 C 18,35 22,41 29,43 C 28,36 24,30 20,27 Z" fill="url(#goldGrad)" opacity="0.85" />
+
+      <!-- Horizontal Top Scroll -->
+      <path d="M 16,14 C 34,6 56,7 76,17 C 87,22 93,14 87,9 C 81,4 72,9 75,15"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.6" stroke-linecap="round" />
+      <path d="M 32,19 C 47,17 57,26 52,36 C 47,43 37,40 39,32 C 40,28 45,28 46,31"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.3" stroke-linecap="round" />
+      <path d="M 92,12 C 106,12 118,12 132,12"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1" stroke-linecap="round" opacity="0.8" />
+
+      <!-- Vertical Left Scroll -->
+      <path d="M 14,16 C 6,34 7,56 17,76 C 22,87 14,93 9,87 C 4,81 9,72 15,75"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.6" stroke-linecap="round" />
+      <path d="M 19,32 C 17,47 26,57 36,52 C 43,47 40,37 32,39 C 28,40 28,45 31,46"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.3" stroke-linecap="round" />
+      <path d="M 12,92 C 12,106 12,118 12,132"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1" stroke-linecap="round" opacity="0.8" />
+
+      <!-- Accent Dots & Leaves -->
+      <circle cx="98" cy="12" r="1.8" fill="url(#goldGrad)" />
+      <circle cx="12" cy="98" r="1.8" fill="url(#goldGrad)" />
+      <circle cx="49" cy="49" r="1.6" fill="url(#goldGrad)" />
+      <path d="M 55,13 C 60,9 66,10 68,14 C 63,16 58,15 55,13 Z" fill="url(#goldGrad)" />
+      <path d="M 13,55 C 9,60 10,66 14,68 C 16,63 15,58 13,55 Z" fill="url(#goldGrad)" />
+    </g>
+
+    <!-- Top & Bottom Center Crest Ornament -->
+    <g id="center-crest">
+      <path d="M -55,0 C -35,0 -25,-12 0,-12 C 25,-12 35,0 55,0"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.4" stroke-linecap="round" />
+      <path d="M -38,3 C -22,3 -14,11 0,11 C 14,11 22,3 38,3"
+            fill="none" stroke="url(#goldGrad)" stroke-width="1.1" stroke-linecap="round" />
+      <polygon points="0,-7 6,0 0,7 -6,0" fill="url(#goldGrad)" />
+      <circle cx="-18" cy="0" r="2" fill="url(#goldGrad)" />
+      <circle cx="18" cy="0" r="2" fill="url(#goldGrad)" />
+      <circle cx="-63" cy="0" r="1.5" fill="url(#goldGrad)" />
+      <circle cx="63" cy="0" r="1.5" fill="url(#goldGrad)" />
+    </g>
+  </defs>
+
+  <!-- Double Rectangular Frame Borders -->
+  <g filter="url(#softShadow)">
+    <rect x="20" y="20" width="460" height="660" rx="4" ry="4"
+          fill="none" stroke="url(#goldGrad)" stroke-width="2.2" />
+    <rect x="28" y="28" width="444" height="644" rx="2" ry="2"
+          fill="none" stroke="url(#goldGrad)" stroke-width="0.9" />
+  </g>
+
+  <!-- Four Symmetrical Corner Ornaments -->
+  <g filter="url(#softShadow)">
+    <use href="#corner-ornament" transform="translate(28, 28)" />
+    <use href="#corner-ornament" transform="translate(472, 28) scale(-1, 1)" />
+    <use href="#corner-ornament" transform="translate(28, 672) scale(1, -1)" />
+    <use href="#corner-ornament" transform="translate(472, 672) scale(-1, -1)" />
+  </g>
+
+  <!-- Top & Bottom Center Crests -->
+  <g filter="url(#softShadow)">
+    <use href="#center-crest" transform="translate(250, 44)" />
+    <use href="#center-crest" transform="translate(250, 656) scale(1, -1)" />
+  </g>
+
+  <!-- Left & Right Midpoint Diamonds -->
+  <g fill="url(#goldGrad)" opacity="0.85">
+    <polygon points="28,344 33,350 28,356 23,350" />
+    <polygon points="472,344 477,350 472,356 467,350" />
+  </g>
+</svg>

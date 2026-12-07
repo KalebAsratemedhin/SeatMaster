@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getInitialsFromName } from "@/lib/user-display";
-import { Loader2, MessageSquare, Reply, Send } from "lucide-react";
+import { Loader2, Reply, Send } from "lucide-react";
 
 type CommentNode = { comment: EventCommentResponse; replies: CommentNode[] };
 
@@ -62,7 +62,7 @@ export function EventGuestComments({ eventId }: { eventId: string }) {
         key={node.comment.id}
         className={depth > 0 ? "ml-6 mt-2 border-l-2 border-slate-200/60 dark:border-slate-600 pl-4" : ""}
       >
-        <div className="flex gap-3 rounded-xl border border-slate-200/60 dark:border-slate-700/60 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+        <div className="flex gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900/60">
           <Avatar className="size-9 shrink-0 border border-slate-200/60 dark:border-slate-600">
             <AvatarFallback className="bg-primary/10 text-primary text-xs font-medium">
               {getInitialsFromName(node.comment.author)}
@@ -137,29 +137,20 @@ export function EventGuestComments({ eventId }: { eventId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start gap-2">
-        <MessageSquare className="mt-0.5 size-5 text-primary" />
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Comments</h2>
-          <p className="text-sm text-muted-foreground">
-            Public conversation for everyone with access to this event.
-          </p>
-        </div>
-      </div>
-
+      <p className="text-sm text-slate-500">Questions and notes everyone invited can see. For something private, message the host.</p>
       {token ? (
         <form onSubmit={(e) => handlePost(e)} className="flex gap-3">
           <Input
             placeholder="Write a comment..."
             value={commentBody}
             onChange={(e) => setCommentBody(e.target.value)}
-            className="flex-1 rounded-xl"
+            className="h-11 flex-1 rounded-xl bg-white dark:bg-slate-900"
             maxLength={2000}
           />
           <Button
             type="submit"
             disabled={isPosting || !commentBody.trim()}
-            className="shrink-0 rounded-xl"
+            className="h-11 shrink-0 rounded-xl"
           >
             {isPosting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
             Post
@@ -179,7 +170,7 @@ export function EventGuestComments({ eventId }: { eventId: string }) {
 
       <div className="space-y-3">
         {commentTree.length === 0 ? (
-          <p className="py-4 text-sm text-muted-foreground">No comments yet.</p>
+          <p className="rounded-2xl border border-dashed border-slate-300 py-10 text-center text-sm text-slate-500 dark:border-slate-700">No comments yet. Ask the first question.</p>
         ) : (
           renderNodes(commentTree, 0)
         )}

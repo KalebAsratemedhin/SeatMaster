@@ -1,5 +1,7 @@
 import type { EventResponse } from "@/lib/api/eventsApi";
 import { formatEventDate, formatEventTimeRange } from "@/lib/eventDateTime";
+import type { CardScene } from "@/lib/invitationScene";
+import { CARD_FRAMES, DEFAULT_FRAME_ID, findFrame, type CardFrame } from "@/lib/invitationCardFrames";
 
 /**
  * Fabric Canvas / StaticCanvas.
@@ -23,6 +25,8 @@ export type CardDocument = {
   engine?: "fabric" | "legacy";
   /** Fabric.js canvas.toObject() / toJSON() payload */
   fabric?: Record<string, unknown>;
+  /** Backdrop behind the card on the guest page (see lib/invitationScene). */
+  scene?: CardScene;
 };
 
 export type VirtualTemplateId =
@@ -34,14 +38,18 @@ export type VirtualTemplateId =
   | "gift_blush"
   | "gift_midnight"
   | "party_confetti"
-  | "wedding_ivory";
+  | "wedding_ivory"
+  /** A decorative frame from CARD_FRAMES with the event's details set inside it. */
+  | `frame:${string}`;
 
 export type VirtualTemplatePreview = {
   bg: string;
   fg: string;
   accent: string;
   /** Visual motif for the thumbnail */
-  motif: "blank" | "formal" | "bar" | "blobs" | "frame" | "gift" | "stars" | "ivory";
+  motif: "blank" | "formal" | "bar" | "blobs" | "frame" | "gift" | "stars" | "ivory" | "image";
+  /** For motif "image": the frame drawn over the background. */
+  image?: string;
 };
 
 export type VirtualTemplateMeta = {
@@ -51,7 +59,18 @@ export type VirtualTemplateMeta = {
   preview: VirtualTemplatePreview;
 };
 
+export const framedTemplateId = (frame: CardFrame): VirtualTemplateId => `frame:${frame.id}`;
+
+/** New cards start from this design. */
+export const DEFAULT_TEMPLATE_ID: VirtualTemplateId = `frame:${DEFAULT_FRAME_ID}`;
+
 export const VIRTUAL_TEMPLATES: VirtualTemplateMeta[] = [
+  ...CARD_FRAMES.map((frame) => ({
+    id: framedTemplateId(frame),
+    label: frame.label,
+    description: frame.occasion,
+    preview: { bg: frame.backdrop, fg: frame.ink, accent: frame.accent, motif: "image" as const, image: frame.src },
+  })),
   {
     id: "blank",
     label: "Blank",
@@ -166,6 +185,7 @@ export function documentFromFabricCanvas(canvas: AnyFabricCanvas): CardDocument 
     "lockScalingY",
     "lockRotation",
     "hasControls",
+    "perPixelTargetFind",
   ]) as Record<string, unknown>;
   const zoom = typeof canvas.getZoom === "function" ? canvas.getZoom() || 1 : 1;
   const cssW = canvas.getWidth?.() || CARD_ARTBOARD.width;
@@ -228,6 +248,12 @@ export async function applyVirtualTemplateToCanvas(
     const t = addText(message, { left: W / 2, top, fontSize: 20, lineHeight: 1.35, ...opts });
     return top + t.getScaledHeight();
   };
+
+  if (templateId.startsWith("frame:")) {
+    const frame = findFrame(templateId.slice("frame:".length)) ?? findFrame(DEFAULT_FRAME_ID)!;
+    await applyFramedTemplate(canvas, frame, event);
+    return;
+  }
 
   if (templateId === "blank") {
     canvas.backgroundColor = "#ffffff";
@@ -785,6 +811,51 @@ export async function applyVirtualTemplateToCanvas(
   const bouquetY = Math.max(860, weddingMsgEnd + 80);
   await placeSticker("tw-1f490", W / 2, bouquetY, 100);
   await placeSticker("tw-1f48d", W / 2, bouquetY + 120, 72);
+  canvas.requestRenderAll();
+}
+
+/** A frame over its backdrop, with the event's details (linked, so they follow event edits) inside. */
+async function applyFramedTemplate(canvas: AnyFabricCanvas, frame: CardFrame, event: EventResponse) {
+  const { Textbox, Rect } = await import("fabric");
+  const { applyFrame } = await import("@/lib/fabricInvitationActions");
+  const { eventFieldText, linkName } = await import("@/components/events/invitation-studio/studioText");
+  const W = CARD_ARTBOARD.width;
+  const H = CARD_ARTBOARD.height;
+
+  canvas.clear();
+  canvas.backgroundColor = frame.backdrop;
+  await applyFrame(canvas, frame, W, H);
+
+  const items: { obj: InstanceType<typeof Textbox> | InstanceType<typeof Rect>; gap: number }[] = [];
+  const text = (value: string, opts: ConstructorParameters<typeof Textbox>[1], gap: number) => {
+    const t = new Textbox(value, { originX: "center", textAlign: "center", left: W / 2, fill: frame.ink, ...opts });
+    items.push({ obj: t, gap });
+  };
+
+  text("YOU’RE INVITED", { width: W - 360, fontSize: 22, fontFamily: "Montserrat", fontWeight: "600", charSpacing: 420, fill: frame.accent }, 0);
+  text(eventFieldText(event, "name"), { name: linkName("name"), width: W - 300, fontSize: 78, lineHeight: 1.08, fontFamily: "Playfair Display", fontStyle: "italic", fontWeight: "500" }, 34);
+  items.push({ obj: new Rect({ originX: "center", left: W / 2, width: 90, height: 3, fill: frame.accent }), gap: 44 });
+  text(eventFieldText(event, "date"), { name: linkName("date"), width: W - 320, fontSize: 30, fontFamily: "Montserrat", fontWeight: "600" }, 44);
+  text(eventFieldText(event, "time"), { name: linkName("time"), width: W - 320, fontSize: 26, fontFamily: "Montserrat", opacity: 0.8 }, 14);
+  text(eventFieldText(event, "venue"), { name: linkName("venue"), width: W - 360, fontSize: 26, lineHeight: 1.25, fontFamily: "Montserrat", opacity: 0.8 }, 10);
+  if ((event.message || "").trim()) {
+    text(eventFieldText(event, "message"), { name: linkName("message"), width: W - 380, fontSize: 32, lineHeight: 1.4, fontFamily: "Cormorant Garamond", fontStyle: "italic" }, 54);
+  }
+  text(eventFieldText(event, "rsvp"), { name: linkName("rsvp"), width: W - 360, fontSize: 18, fontFamily: "Montserrat", fontWeight: "600", charSpacing: 300, fill: frame.accent }, 60);
+
+  // Stack top to bottom, then centre the block vertically inside the frame.
+  let y = 0;
+  const tops = items.map(({ obj, gap }) => {
+    y += gap;
+    const top = y;
+    y += obj.getScaledHeight();
+    return top;
+  });
+  const start = Math.max(220, (H - y) / 2);
+  items.forEach(({ obj }, i) => {
+    obj.set({ top: start + tops[i] });
+    canvas.add(obj);
+  });
   canvas.requestRenderAll();
 }
 

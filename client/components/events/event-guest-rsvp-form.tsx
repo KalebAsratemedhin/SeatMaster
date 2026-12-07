@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -13,23 +12,13 @@ import {
 } from "@/lib/api/eventsApi";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/api/errors";
-import { formatEventDate, formatEventTimeRange } from "@/lib/eventDateTime";
 import { SeatingChartFloor } from "@/components/events/seating-chart-floor";
 import { EventGuestTicketPanel } from "@/components/events/event-guest-ticket-panel";
 import { ticketApi } from "@/lib/api/ticketApi";
-import { CalendarDays, MapPin } from "lucide-react";
+import { Check, Loader2, PartyPopper, User, Users, X } from "lucide-react";
 import { toast } from "sonner";
-
-const EventLocationMapDynamic = dynamic(
-  () =>
-    import("@/components/map/event-location-map").then((m) => ({
-      default: m.EventLocationMap,
-    })),
-  { ssr: false }
-);
 
 type AttendanceChoice = "confirmed" | "declined";
 
@@ -114,201 +103,266 @@ function RsvpFormFields({
 
   if (isEventPast) {
     return (
-      <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300">
-        This event has already passed. RSVPs are no longer accepted.
+      <p className="rounded-2xl border border-dashed border-slate-300 px-6 py-12 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
+        This event has already passed, so replies are closed.
       </p>
     );
   }
 
-  const hasCoords = event.latitude != null && event.longitude != null
-    && (event.latitude !== 0 || event.longitude !== 0);
+  const going = attendance === "confirmed";
+  const seatLabels = selectedSeatIds.map((sid) => {
+    for (const t of seating) {
+      const seat = t.seats?.find((x) => x.id === sid);
+      if (seat) return `${t.name} · Seat ${seat.label}`;
+    }
+    return "Seat";
+  });
+  const savedReply = inviteStatus === "confirmed" || inviteStatus === "declined" ? inviteStatus : null;
+  const changed =
+    attendance !== savedReply ||
+    (going && (selectedSeatIds.join() !== initialSeatIds.join() || plusOne !== initialPlusOne));
+
+  const summary =
+    attendance === null
+      ? "Choose whether you can come."
+      : !going
+        ? "You’re letting the host know you can’t come."
+        : [plusOne ? "You and a guest" : "Just you", seatLabels.length ? seatLabels.join(", ") : null]
+            .filter(Boolean)
+            .join(" · ");
+
+  let step = 0;
 
   return (
     <>
-      <div className="mb-6 space-y-2">
-        <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-          {event.name}
-        </h2>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-          {event.event_date && (
-            <span className="inline-flex items-center gap-1.5">
-              <CalendarDays className="size-3.5" />
-              {formatEventDate(event.event_date)}
-              {formatEventTimeRange(event.start_time, event.end_time)
-                ? ` · ${formatEventTimeRange(event.start_time, event.end_time)}`
-                : ""}
-            </span>
-          )}
-          {event.location && (
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="size-3.5 text-slate-400" />
-              {event.location}
-            </span>
-          )}
-        </div>
-        {event.message && (
-          <p className="whitespace-pre-wrap pt-1 text-sm text-slate-600 dark:text-slate-300">
-            {event.message}
-          </p>
-        )}
-      </div>
-
-      {hasCoords && (
-        <section className="mb-7">
-          <h2 className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-300">Where</h2>
-          <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-700/80">
-            <EventLocationMapDynamic
-              latitude={event.latitude!}
-              longitude={event.longitude!}
-              location={event.location || undefined}
-              height="220px"
-            />
-          </div>
-        </section>
-      )}
-
       {!token && (
-        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <p>Sign in to submit your RSVP.</p>
-          <Button asChild size="sm" className="shrink-0">
-            <Link
-              href={`/auth?mode=signin&redirect=${encodeURIComponent(`/invite/${id}?tab=rsvp`)}`}
-            >
+        <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-[var(--brand-amber)]/30 bg-[var(--brand-amber-light)]/60 px-5 py-4 text-sm text-[var(--brand-navy)] sm:flex-row sm:items-center sm:justify-between dark:text-white">
+          <p>Sign in with the email your invitation was sent to, so the host knows it&apos;s you.</p>
+          <Button asChild size="sm" className="shrink-0 rounded-xl">
+            <Link href={`/auth?mode=signin&redirect=${encodeURIComponent(`/invite/${id}?tab=rsvp&continue=1`)}`}>
               Sign in
             </Link>
           </Button>
         </div>
       )}
 
+      {savedReply && token && (
+        <div
+          className={`mb-7 flex items-center gap-3 rounded-2xl px-5 py-4 ${
+            savedReply === "confirmed"
+              ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
+              : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          }`}
+        >
+          <span
+            className={`flex size-9 shrink-0 items-center justify-center rounded-full ${
+              savedReply === "confirmed" ? "bg-emerald-600 text-white" : "bg-slate-300 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+            }`}
+          >
+            {savedReply === "confirmed" ? <Check className="size-4" /> : <X className="size-4" />}
+          </span>
+          <div className="min-w-0">
+            <p className="font-semibold">{savedReply === "confirmed" ? "You’re going." : "You’ve said you can’t make it."}</p>
+            <p className="text-sm opacity-80">You can change your reply below at any time before the event.</p>
+          </div>
+        </div>
+      )}
+
       {showTicket && token && (
-        <div className="mb-7">
+        <div className="mb-8">
           <EventGuestTicketPanel eventId={id} />
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-7">
-        <section>
-          <h2 className="mb-3 text-sm font-medium text-slate-700 dark:text-slate-300">
-            Will you attend?
-          </h2>
-          <div
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-200 p-1 dark:border-slate-700 dark:bg-slate-800"
-            role="group"
-            aria-label="Attendance"
-          >
-            <label
-              className={`cursor-pointer rounded-md px-5 py-2.5 text-sm font-medium transition-colors ${
-                attendance === "confirmed"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              <input
-                type="radio"
-                name="attendance"
-                value="confirmed"
-                checked={attendance === "confirmed"}
-                onChange={() => setAttendance("confirmed")}
-                className="sr-only"
-              />
-              I&apos;ll be there
-            </label>
-            <label
-              className={`cursor-pointer rounded-md px-5 py-2.5 text-sm font-medium transition-colors ${
-                attendance === "declined"
-                  ? "bg-muted text-muted-foreground shadow-sm"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              <input
-                type="radio"
-                name="attendance"
-                value="declined"
-                checked={attendance === "declined"}
-                onChange={() => setAttendance("declined")}
-                className="sr-only"
-              />
-              Can&apos;t make it
-            </label>
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-3 border-y border-slate-200 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
-          <div>
-            <h2 className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              Bringing a guest?
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">Optional if you&apos;re attending</p>
-          </div>
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={plusOne}
-              onChange={(e) => handlePlusOneChange(e.target.checked)}
-              className="peer sr-only"
+      <form onSubmit={handleSubmit}>
+        <Step n={++step} title="Can you come?">
+          <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Attendance">
+            <ChoiceCard
+              name="attendance"
+              checked={attendance === "confirmed"}
+              onSelect={() => setAttendance("confirmed")}
+              icon={<PartyPopper className="size-5" />}
+              title="Yes, I’ll be there"
+              hint="Count me in"
+              tone="yes"
             />
-            <span className="relative inline-block h-6 w-11 rounded-full bg-slate-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-5 dark:bg-slate-600" />
-            <span className="text-sm text-slate-600 dark:text-slate-400">
-              {plusOne ? "Yes" : "No"}
-            </span>
-          </label>
-        </section>
-
-        {seating.length > 0 && (
-          <section>
-            <h2 className="mb-1 text-sm font-medium text-slate-700 dark:text-slate-300">
-              {attendance === "confirmed"
-                ? plusOne
-                  ? "Choose seats (you + guest)"
-                  : "Choose your seat"
-                : "Seating"}
-            </h2>
-            <p className="mb-4 text-xs text-slate-500">
-              {attendance === "confirmed"
-                ? plusOne
-                  ? "Select up to two seats."
-                  : "Select one seat."
-                : "Accept above to pick a seat."}
-            </p>
-            <SeatingChartFloor
-              tables={seating}
-              selectable={attendance === "confirmed"}
-              selectedSeatIds={selectedSeatIds}
-              currentInviteId={inviteId}
-              onSeatSelect={handleSeatSelect}
+            <ChoiceCard
+              name="attendance"
+              checked={attendance === "declined"}
+              onSelect={() => setAttendance("declined")}
+              icon={<X className="size-5" />}
+              title="Sorry, I can’t come"
+              hint="Let the host know"
+              tone="no"
             />
-          </section>
+          </div>
+        </Step>
+
+        {going && (
+          <Step n={++step} title="Who’s coming?">
+            <div className="grid grid-cols-2 gap-3 sm:max-w-md" role="radiogroup" aria-label="Guests">
+              <ChoiceCard
+                name="party"
+                checked={!plusOne}
+                onSelect={() => handlePlusOneChange(false)}
+                icon={<User className="size-5" />}
+                title="Just me"
+                compact
+              />
+              <ChoiceCard
+                name="party"
+                checked={plusOne}
+                onSelect={() => handlePlusOneChange(true)}
+                icon={<Users className="size-5" />}
+                title="Me + 1"
+                compact
+              />
+            </div>
+          </Step>
         )}
 
-        <section>
-          <Label htmlFor="dietary" className="text-sm font-medium text-slate-700 dark:text-slate-300">
-            Dietary requirements
-          </Label>
-          <p className="mb-2 mt-0.5 text-xs text-slate-500">Optional</p>
-          <Textarea
-            id="dietary"
-            placeholder="Allergies or preferences..."
-            rows={3}
-            value={dietary}
-            onChange={(e) => setDietary(e.target.value)}
-            className="mt-1 w-full resize-none rounded-lg"
-          />
-        </section>
+        {going && seating.length > 0 && (
+          <Step
+            n={++step}
+            title={plusOne ? "Pick two seats" : "Pick your seat"}
+            aside={
+              <span className="text-[13px] text-slate-500">
+                {selectedSeatIds.length} of {maxSeats} chosen
+              </span>
+            }
+          >
+            <p className="-mt-1 mb-4 text-sm text-slate-500">
+              {plusOne ? "Tap a seat for you, then one for your guest." : "Tap a free seat. You can change it later."}
+            </p>
+            <div className="relative isolate z-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900/60">
+              <SeatingChartFloor
+                tables={seating}
+                selectable
+                selectedSeatIds={selectedSeatIds}
+                currentInviteId={inviteId}
+                onSeatSelect={handleSeatSelect}
+              />
+            </div>
+          </Step>
+        )}
+
+        {going && (
+          <Step n={++step} title="Anything the host should know?" optional>
+            <Textarea
+              id="dietary"
+              placeholder="Allergies, dietary needs, accessibility…"
+              rows={3}
+              value={dietary}
+              onChange={(e) => setDietary(e.target.value)}
+              className="w-full resize-none rounded-xl bg-white dark:bg-slate-900"
+            />
+          </Step>
+        )}
 
         {submitError && (
-          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
+          <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
             {getErrorMessage(submitError)}
           </p>
         )}
 
-        <section className="flex flex-col items-start gap-2 pt-1">
-          <Button type="submit" disabled={attendance === null || isSubmitting} className="min-w-[180px]">
-            {isSubmitting ? "Sending…" : token ? "Submit response" : "Sign in to respond"}
-          </Button>
-          <p className="text-xs text-slate-500">You can change your response until the event.</p>
-        </section>
+        {/* Summary + send, pinned to the bottom while the form scrolls */}
+        <div className="sticky bottom-0 z-10 -mx-1 mt-2 bg-[var(--surface-warm)]/95 px-1 pb-4 pt-3 backdrop-blur-sm dark:bg-[var(--brand-navy)]/95">
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-[0_10px_30px_-18px_rgba(15,23,41,0.35)] sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-500">Your reply</p>
+              <p className="truncate text-sm font-medium text-[var(--brand-navy)] dark:text-white">{summary}</p>
+            </div>
+            <Button
+              type="submit"
+              disabled={attendance === null || isSubmitting || (!!savedReply && !changed)}
+              className="h-11 shrink-0 rounded-xl px-6"
+            >
+              {isSubmitting && <Loader2 className="size-4 animate-spin" />}
+              {!token ? "Sign in to reply" : savedReply ? (changed ? "Update reply" : "Reply sent") : "Send reply"}
+            </Button>
+          </div>
+        </div>
       </form>
     </>
+  );
+}
+
+function Step({
+  n,
+  title,
+  optional,
+  aside,
+  children,
+}: {
+  n: number;
+  title: string;
+  optional?: boolean;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="relative pb-8 pl-11">
+      <span className="absolute left-0 top-0 flex size-7 items-center justify-center rounded-full bg-[var(--brand-navy)] text-xs font-semibold text-white dark:bg-white dark:text-[var(--brand-navy)]">
+        {n}
+      </span>
+      <span aria-hidden className="absolute bottom-2 left-[13px] top-9 w-px bg-slate-200 dark:bg-slate-700" />
+      <div className="mb-3.5 flex items-baseline justify-between gap-3 pt-0.5">
+        <h3 className="text-[17px] font-semibold text-[var(--brand-navy)] dark:text-white">
+          {title}
+          {optional && <span className="ml-2 text-xs font-medium text-slate-400">Optional</span>}
+        </h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ChoiceCard({
+  name,
+  checked,
+  onSelect,
+  icon,
+  title,
+  hint,
+  tone = "neutral",
+  compact,
+}: {
+  name: string;
+  checked: boolean;
+  onSelect: () => void;
+  icon: React.ReactNode;
+  title: string;
+  hint?: string;
+  tone?: "yes" | "no" | "neutral";
+  compact?: boolean;
+}) {
+  const on =
+    tone === "yes"
+      ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600 dark:bg-emerald-950/40"
+      : tone === "no"
+        ? "border-slate-500 bg-slate-50 ring-1 ring-slate-500 dark:bg-slate-800"
+        : "border-[var(--brand-navy)] bg-slate-50 ring-1 ring-[var(--brand-navy)] dark:border-white dark:bg-slate-800 dark:ring-white";
+  const iconOn = tone === "yes" ? "bg-emerald-600 text-white" : tone === "no" ? "bg-slate-600 text-white" : "bg-[var(--brand-navy)] text-white dark:bg-white dark:text-[var(--brand-navy)]";
+  return (
+    <label
+      className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border bg-white transition-all hover:-translate-y-0.5 hover:shadow-[0_8px_20px_-14px_rgba(15,23,41,0.4)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--brand-amber)] dark:bg-slate-900 ${
+        compact ? "px-4 py-3" : "px-5 py-4"
+      } ${checked ? on : "border-slate-200 dark:border-slate-700"}`}
+    >
+      <input type="radio" name={name} checked={checked} onChange={onSelect} className="sr-only" />
+      <span
+        className={`flex size-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+          checked ? iconOn : "bg-slate-100 text-slate-500 dark:bg-slate-800"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-[15px] font-semibold text-[var(--brand-navy)] dark:text-white">{title}</span>
+        {hint && <span className="block text-[13px] text-slate-500">{hint}</span>}
+      </span>
+    </label>
   );
 }
 
