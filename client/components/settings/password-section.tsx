@@ -5,7 +5,7 @@ import { useChangePasswordMutation } from "@/lib/api/authApi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { SettingsSection } from "@/components/settings/settings-section";
 import { getErrorMessage } from "@/lib/api/errors";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,14 +41,11 @@ export function PasswordSection() {
   };
 
   return (
-    <Card id="password">
-      <CardHeader>
-        <h2 className="text-lg font-semibold">Password</h2>
-        <p className="text-sm text-muted-foreground">
-          Change the password you use to sign in.
-        </p>
-      </CardHeader>
-      <CardContent>
+    <SettingsSection
+      id="password"
+      title="Password"
+      description="Use at least 8 characters. You'll stay signed in on this device."
+    >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="current_password">Current password</Label>
@@ -90,7 +87,7 @@ export function PasswordSection() {
               />
             </div>
           </div>
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading} className="rounded-xl">
             {isLoading ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
@@ -101,7 +98,6 @@ export function PasswordSection() {
             )}
           </Button>
         </form>
-      </CardContent>
-    </Card>
+    </SettingsSection>
   );
 }

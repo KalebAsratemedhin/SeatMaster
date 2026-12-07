@@ -96,6 +96,9 @@ func main() {
 	invitationCardHandler := handlers.NewInvitationCardHandler(invitationCardUseCase)
 	chatHub := ws.NewHub()
 	chatWSHandler := handlers.NewChatWSHandler(chatUseCase, jwtManager, chatHub)
+	eventHub := ws.NewEventHub()
+	eventUseCase.SetEventNotifier(eventHub)
+	eventLiveWSHandler := handlers.NewEventLiveWSHandler(eventUseCase, jwtManager, eventHub)
 
 	uploadDir := os.Getenv("UPLOAD_DIR")
 	if uploadDir == "" {
@@ -117,7 +120,7 @@ func main() {
 
 	authMiddleware := middleware.NewAuthMiddleware(jwtManager, userRepo.ExistsByID)
 
-	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, dashboardHandler, invitationCardHandler, authMiddleware)
+	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, eventLiveWSHandler, dashboardHandler, invitationCardHandler, authMiddleware)
 	muxRouter := router.SetupRoutes(uploadDir)
 	handler := middleware.RequestLogger(middleware.CORS(muxRouter))
 

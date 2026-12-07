@@ -387,7 +387,7 @@ export function EventsBrowser({ signedIn = false }: { signedIn?: boolean }) {
                   onKeyDown={(e) => e.key === "Enter" && close()}
                   placeholder="City or venue"
                   aria-label="Location"
-                  className="h-9 w-full rounded-md border border-slate-200 bg-transparent pl-8 pr-3 text-sm text-[var(--brand-navy)] placeholder:text-slate-400 focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-[var(--brand-amber)]/20 dark:border-slate-700 dark:text-white"
+                  className="h-9 w-full rounded-md border border-slate-200 bg-transparent pl-8 pr-3 text-sm text-[var(--brand-navy)] placeholder:text-slate-400 focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-ring/20 dark:border-slate-700 dark:text-white"
                 />
               </div>
               {places.length > 0 && (

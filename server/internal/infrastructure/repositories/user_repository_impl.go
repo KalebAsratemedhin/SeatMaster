@@ -3,12 +3,14 @@ package repositories
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/entities"
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/repositories"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type userRepositoryImpl struct {
@@ -102,4 +104,71 @@ func (r *userRepositoryImpl) Delete(ctx context.Context, id string) error {
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+// userSearchHaystack must match the expression indexed by idx_users_search_trgm
+// (migration 000018) so LIKE '%…%' and word-similarity lookups use the trigram index.
+const userSearchHaystack = `lower(email || ' ' || coalesce(first_name, '') || ' ' || coalesce(last_name, ''))`
+
+// maxSearchTokens bounds the per-word filters a single query can add.
+const maxSearchTokens = 5
+
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func (r *userRepositoryImpl) Search(ctx context.Context, query, excludeID string, limit, offset int) ([]*entities.User, int64, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return []*entities.User{}, 0, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	tokens := strings.Fields(q)
+	if len(tokens) > maxSearchTokens {
+		tokens = tokens[:maxSearchTokens]
+	}
+
+	// Every word must appear somewhere in email/name ("ann smi" → Anna Smith),
+	// or the whole query must be close to a word in it (typos: "jonh" → john).
+	tokenConds := make([]string, len(tokens))
+	args := []interface{}{}
+	for i, t := range tokens {
+		tokenConds[i] = userSearchHaystack + ` LIKE ?`
+		args = append(args, "%"+escapeLike(t)+"%")
+	}
+	where := `((` + strings.Join(tokenConds, " AND ") + `) OR ? <% ` + userSearchHaystack + `)`
+	args = append(args, q)
+	if excludeID != "" {
+		where += ` AND id::text <> ?`
+		args = append(args, excludeID)
+	}
+
+	db := r.db.WithContext(ctx).Model(&entities.User{}).Where(where, args...)
+
+	var total int64
+	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []*entities.User{}, 0, nil
+	}
+
+	prefix := escapeLike(q) + "%"
+	order := gorm.Expr(
+		`lower(email) = ? DESC, (`+userSearchHaystack+` LIKE ? OR ' ' || `+userSearchHaystack+` LIKE ?) DESC, word_similarity(?, `+userSearchHaystack+`) DESC, email ASC`,
+		q, prefix, "% "+prefix, q,
+	)
+	var users []*entities.User
+	if err := db.Session(&gorm.Session{}).
+		Select("id, email, first_name, last_name, avatar_url").
+		Clauses(clause.OrderBy{Expression: order}).
+		Limit(limit).Offset(offset).
+		Find(&users).Error; err != nil {
+		return nil, 0, err
+	}
+	return users, total, nil
 }

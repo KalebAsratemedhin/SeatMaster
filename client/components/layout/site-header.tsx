@@ -49,7 +49,7 @@ export function HeaderSearch({
 
   return (
     <form onSubmit={handleSubmit} className={className} role="search">
-      <div className="flex min-w-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800/50 overflow-hidden focus-within:ring-2 focus-within:ring-[var(--brand-amber)]/30 focus-within:border-[var(--brand-amber)]/50">
+      <div className="flex min-w-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800/50 overflow-hidden focus-within:ring-2 focus-within:ring-ring/30 focus-within:border-ring/50">
         <Search className="size-4 shrink-0 text-slate-400 ml-3" aria-hidden />
         <input
           type="search"

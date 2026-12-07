@@ -215,6 +215,7 @@ func (uc *EventUseCase) ProcessInviteJob(ctx context.Context, inviteJobID string
 		log.Printf("error: invite job %s finalize: %v", inviteJobID, err)
 		return err
 	}
+	uc.notifier.GuestsChanged(job.EventID)
 	return nil
 }
 

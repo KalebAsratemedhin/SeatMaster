@@ -6,35 +6,38 @@ import { useGetDashboardQuery } from "@/lib/api/dashboardApi";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { formatEventDate } from "@/lib/eventDateTime";
-import { ArrowUpRight, CalendarDays, Plus } from "lucide-react";
 import { getInitialsFromName } from "@/lib/user-display";
+import { eventCountdown, guestReply, REPLY_STYLE } from "@/components/events/event-organizer-overview";
+import { PAGE_CONTAINER, PageHeader, SectionHeading, sectionLinkClass } from "@/components/layout/page-header";
+import { ArrowUpRight, CalendarDays, CalendarPlus, Compass, Inbox, Plus, Users } from "lucide-react";
 
-function statusTone(status: string) {
-  const s = status.toLowerCase();
-  if (s === "confirmed" || s === "accepted") {
-    return "text-emerald-700 dark:text-emerald-300";
-  }
-  if (s === "declined") {
-    return "text-slate-500 dark:text-slate-400";
-  }
-  return "text-amber-800 dark:text-amber-300";
+const panel = "rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/60";
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
-function statusLabel(status: string) {
-  const s = status.toLowerCase();
-  if (s === "confirmed" || s === "accepted") return "Accepted";
-  if (s === "declined") return "Declined";
-  return "Pending";
+function ReplyPill({ status }: { status: string }) {
+  const style = REPLY_STYLE[guestReply(status)];
+  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${style.className}`}>{style.label}</span>;
+}
+
+function EmptyNote({ icon: Icon, children }: { icon: typeof Inbox; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center text-sm text-slate-500">
+      <Icon className="size-5 text-slate-300 dark:text-slate-600" />
+      {children}
+    </div>
+  );
 }
 
 export default function DashboardPage() {
   const token = useSelector((state: RootState) => state.auth.token);
   const user = useSelector((state: RootState) => state.auth.user);
-  const { data: dashboard, isLoading } = useGetDashboardQuery(undefined, {
-    skip: !token,
-  });
+  const { data: dashboard, isLoading } = useGetDashboardQuery(undefined, { skip: !token });
 
-  const firstName = user?.first_name ?? user?.email?.split("@")[0] ?? "there";
+  const firstName = user?.first_name || user?.email?.split("@")[0] || "there";
   const guestStats = dashboard?.guest_stats ?? null;
   const myRecentRSVPs = dashboard?.my_recent_rsvps ?? [];
   const recentRsvps = dashboard?.recent_rsvps ?? [];
@@ -44,266 +47,247 @@ export default function DashboardPage() {
   const confirmed = dashboard?.confirmed ?? 0;
   const pending = dashboard?.pending ?? 0;
   const declined = dashboard?.declined ?? 0;
-  const acceptRate = invited > 0 ? Math.round((confirmed / invited) * 100) : null;
+  const responded = confirmed + declined;
+  const pct = (n: number) => (invited > 0 ? (n / invited) * 100 : 0);
+
+  const stats = [
+    { label: "Active events", value: dashboard?.active_events ?? 0, href: "/events/discover?mine=1" },
+    { label: "Guests invited", value: invited },
+    { label: "Going", value: confirmed },
+    { label: "Awaiting reply", value: pending },
+  ];
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-12 pb-10">
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-            Dashboard
-          </p>
-          <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[var(--brand-navy)] dark:text-white sm:text-4xl">
-            Hello, {firstName}
-          </h1>
-          <p className="mt-2 max-w-md text-base text-slate-500 dark:text-slate-400">
-            Your events, responses, and invitations — at a glance.
-          </p>
-        </div>
-        <Button
-          asChild
-          className="shrink-0 gap-2 rounded-xl bg-primary px-5 font-semibold text-primary-foreground hover:bg-primary/90"
-        >
-          <Link href="/events/new">
-            <Plus className="size-4" />
-            New event
-          </Link>
-        </Button>
-      </header>
+    <div className={PAGE_CONTAINER}>
+      <PageHeader
+        kicker={new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+        title={`${greeting()}, ${firstName}`}
+        description="Your events, replies and invitations at a glance."
+        actions={
+          <>
+            <Button asChild variant="outline" className="gap-2 rounded-xl">
+              <Link href="/events/discover">
+                <Compass className="size-4" />
+                Discover
+              </Link>
+            </Button>
+            <Button asChild className="gap-2 rounded-xl px-5 font-semibold">
+              <Link href="/events/new">
+                <Plus className="size-4" />
+                New event
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
       {isLoading ? (
-        <p className="py-12 text-slate-500">Loading…</p>
+        <div className="mt-8 grid gap-5 lg:grid-cols-3" aria-hidden>
+          <div className="h-56 animate-pulse rounded-2xl bg-slate-200/60 lg:col-span-2 dark:bg-slate-800/60" />
+          <div className="h-56 animate-pulse rounded-2xl bg-slate-200/60 dark:bg-slate-800/60" />
+        </div>
       ) : !dashboard ? null : (
         <>
-          {upcoming ? (
-            <section className="relative overflow-hidden rounded-3xl bg-[var(--brand-navy)] px-6 py-8 text-white sm:px-10 sm:py-10">
-              <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(212,165,116,0.28),transparent_55%)]" />
-              <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">
-                    Next up
-                  </p>
-                  <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-                    {upcoming.name}
-                  </h2>
-                  <p className="mt-3 inline-flex items-center gap-2 text-sm text-white/70">
-                    <CalendarDays className="size-4 opacity-80" />
-                    {formatEventDate(upcoming.event_date)}
-                  </p>
+          {/* Next up + replies */}
+          <section className="mt-8 grid gap-5 lg:grid-cols-3">
+            {upcoming ? (
+              <div className="rounded-2xl bg-[var(--brand-navy)] p-6 text-white sm:p-8 lg:col-span-2">
+                <div className="flex h-full flex-col justify-between gap-8">
+                  <div>
+                    <p className="text-sm text-white/60">
+                      Next up
+                      {eventCountdown(upcoming.event_date) && (
+                        <span className="text-white/85"> · {eventCountdown(upcoming.event_date)}</span>
+                      )}
+                    </p>
+                    <h2 className="mt-4 font-display text-3xl font-medium leading-tight tracking-tight sm:text-4xl">{upcoming.name}</h2>
+                    <p className="mt-3 inline-flex items-center gap-2 text-sm text-white/70">
+                      <CalendarDays className="size-4" />
+                      {formatEventDate(upcoming.event_date)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button asChild className="gap-2 rounded-xl bg-white font-semibold text-[var(--brand-navy)] hover:bg-white/90">
+                      <Link href={`/events/${upcoming.id}`}>
+                        Open event
+                        <ArrowUpRight className="size-4" />
+                      </Link>
+                    </Button>
+                    <Button asChild variant="ghost" className="rounded-xl text-white hover:bg-white/10 hover:text-white">
+                      <Link href={`/invite/${upcoming.id}`}>Preview invitation</Link>
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  asChild
-                  variant="secondary"
-                  className="shrink-0 rounded-xl bg-white text-[var(--brand-navy)] hover:bg-white/90"
-                >
-                  <Link href={`/events/${upcoming.id}`} className="gap-2">
-                    Open event
-                    <ArrowUpRight className="size-4" />
+              </div>
+            ) : (
+              <div className="flex flex-col items-start justify-center rounded-2xl border border-dashed border-slate-300 p-6 sm:p-8 lg:col-span-2 dark:border-slate-700">
+                <CalendarPlus className="size-6 text-slate-400" />
+                <h2 className="mt-4 font-display text-2xl font-medium text-[var(--brand-navy)] dark:text-white">Nothing on the calendar</h2>
+                <p className="mt-1 max-w-md text-sm text-slate-500">
+                  Create an event, design its invitation card and send it out. Guests see the card first.
+                </p>
+                <Button asChild className="mt-5 gap-2 rounded-xl">
+                  <Link href="/events/new">
+                    <Plus className="size-4" />
+                    Create an event
                   </Link>
                 </Button>
               </div>
-            </section>
-          ) : (
-            <section className="rounded-3xl border border-dashed border-slate-300/80 bg-[#fbfaf7] px-6 py-10 text-center dark:border-slate-700 dark:bg-slate-900/40">
-              <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-                No upcoming events yet
-              </h2>
-              <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500">
-                Create an event and design an invitation card — guests will see that first.
-              </p>
-              <Button asChild className="mt-5 rounded-xl" size="sm">
-                <Link href="/events/new">Create your first event</Link>
-              </Button>
-            </section>
-          )}
-
-          <section>
-            <div className="mb-4 flex items-baseline justify-between gap-3">
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                Hosting
-              </h2>
-              <Link
-                href="/events/discover?mine=1"
-                className="text-sm font-medium text-[var(--brand-amber)] hover:underline"
-              >
-                All my events
-              </Link>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                { label: "Active events", value: dashboard.active_events },
-                { label: "Invited", value: invited },
-                { label: "Accepted", value: confirmed },
-                { label: "Waiting", value: pending },
-              ].map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-2xl bg-[#fbfaf7] px-4 py-5 ring-1 ring-black/[0.05] dark:bg-slate-900/50 dark:ring-white/10"
-                >
-                  <p className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900 dark:text-white">
-                    {stat.value}
-                  </p>
-                  <p className="mt-1 text-xs font-medium uppercase tracking-wider text-slate-400">
-                    {stat.label}
-                  </p>
-                </div>
-              ))}
-            </div>
-            {invited > 0 && (
-              <div className="mt-4">
-                <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
-                  <span>Guest responses</span>
-                  {acceptRate != null && <span>{acceptRate}% accepted</span>}
-                </div>
-                <div className="flex h-2 overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
-                  {confirmed > 0 && (
-                    <div
-                      className="bg-emerald-600"
-                      style={{ width: `${(confirmed / invited) * 100}%` }}
-                    />
-                  )}
-                  {pending > 0 && (
-                    <div
-                      className="bg-amber-400"
-                      style={{ width: `${(pending / invited) * 100}%` }}
-                    />
-                  )}
-                  {declined > 0 && (
-                    <div
-                      className="bg-slate-400"
-                      style={{ width: `${(declined / invited) * 100}%` }}
-                    />
-                  )}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="size-1.5 rounded-full bg-emerald-600" /> Accepted {confirmed}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="size-1.5 rounded-full bg-amber-400" /> Waiting {pending}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="size-1.5 rounded-full bg-slate-400" /> Declined {declined}
-                  </span>
-                </div>
-              </div>
             )}
+
+            <div className={`${panel} flex flex-col p-5 sm:p-6`}>
+              <div className="flex items-baseline justify-between text-xs font-semibold text-slate-500">
+                <span>Replies across your events</span>
+                {invited > 0 && <span className="font-medium">{Math.round(pct(responded))}% responded</span>}
+              </div>
+              <p className="mt-2 font-display text-5xl font-medium tabular-nums tracking-tight text-[var(--brand-navy)] dark:text-white">
+                {confirmed}
+                <span className="ml-2 font-sans text-base font-normal text-slate-400">of {invited} going</span>
+              </p>
+              <div className="mt-5 flex h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div className="bg-[var(--brand-navy)] dark:bg-white" style={{ width: `${pct(confirmed)}%` }} />
+                <div className="bg-[var(--brand-amber)]" style={{ width: `${pct(pending)}%` }} />
+                <div className="bg-slate-300 dark:bg-slate-600" style={{ width: `${pct(declined)}%` }} />
+              </div>
+              <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
+                {[
+                  { label: "Going", value: confirmed, dot: "bg-[var(--brand-navy)] dark:bg-white" },
+                  { label: "Awaiting", value: pending, dot: "bg-[var(--brand-amber)]" },
+                  { label: "Declined", value: declined, dot: "bg-slate-300 dark:bg-slate-600" },
+                ].map((row) => (
+                  <div key={row.label}>
+                    <dt className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <span className={`size-2 rounded-full ${row.dot}`} />
+                      {row.label}
+                    </dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-[var(--brand-navy)] dark:text-white">{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {invited === 0 && <p className="mt-auto pt-4 text-xs text-slate-400">Invite guests to see replies here.</p>}
+            </div>
           </section>
 
-          <section className="grid gap-10 lg:grid-cols-2">
-            <div>
-              <div className="mb-4 flex items-baseline justify-between gap-3">
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                  Recent responses
-                </h2>
-                <Link
-                  href="/events/discover?mine=1"
-                  className="text-sm font-medium text-[var(--brand-amber)] hover:underline"
-                >
-                  View events
+          {/* Stat strip */}
+          <section className={`${panel} mt-5 grid grid-cols-2 divide-slate-200 sm:grid-cols-4 sm:divide-x dark:divide-slate-700`}>
+            {stats.map((s) => {
+              const body = (
+                <>
+                  <p className="font-display text-3xl font-medium tabular-nums text-[var(--brand-navy)] dark:text-white">{s.value}</p>
+                  <p className="mt-1 text-xs font-medium text-slate-500">{s.label}</p>
+                </>
+              );
+              return s.href ? (
+                <Link key={s.label} href={s.href} className="px-5 py-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  {body}
                 </Link>
-              </div>
-              {recentRsvps.length === 0 ? (
-                <p className="rounded-2xl bg-[#fbfaf7] px-5 py-8 text-sm text-slate-500 ring-1 ring-black/[0.05] dark:bg-slate-900/50 dark:ring-white/10">
-                  No guest responses yet. Share an invitation to get started.
-                </p>
               ) : (
-                <ul className="divide-y divide-slate-200/70 dark:divide-slate-800">
-                  {recentRsvps.slice(0, 6).map((row) => (
-                    <li key={`${row.event_id}-${row.guest_name}-${row.response_time}`}>
-                      <Link
-                        href={`/events/${row.event_id}`}
-                        className="flex items-center gap-3 py-3.5 transition hover:opacity-80"
-                      >
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-semibold text-white dark:bg-white dark:text-slate-900">
-                          {getInitialsFromName(row.guest_name)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
-                            {row.guest_name}
-                          </p>
-                          <p className="truncate text-xs text-slate-500">{row.event_name}</p>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <p className={`text-xs font-semibold ${statusTone(row.status)}`}>
-                            {statusLabel(row.status)}
-                          </p>
-                          <p className="text-[11px] text-slate-400">{row.response_time}</p>
-                        </div>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                <div key={s.label} className="px-5 py-4">
+                  {body}
+                </div>
+              );
+            })}
+          </section>
+
+          {/* Activity */}
+          <section className="mt-10 grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+            <div>
+              <SectionHeading
+                title="Latest replies"
+                action={
+                  <Link href="/events/discover?mine=1" className={sectionLinkClass}>
+                    My events
+                  </Link>
+                }
+              />
+              <div className={panel}>
+                {recentRsvps.length === 0 ? (
+                  <EmptyNote icon={Users}>No replies yet. They appear here as guests respond.</EmptyNote>
+                ) : (
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {recentRsvps.slice(0, 7).map((row) => (
+                      <li key={`${row.event_id}-${row.guest_name}-${row.response_time}`}>
+                        <Link
+                          href={`/events/${row.event_id}`}
+                          className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        >
+                          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--brand-navy)] text-[10px] font-bold text-white dark:bg-slate-200 dark:text-[var(--brand-navy)]">
+                            {getInitialsFromName(row.guest_name)}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-[var(--brand-navy)] dark:text-white">{row.guest_name}</span>
+                            <span className="block truncate text-xs text-slate-500">{row.event_name}</span>
+                          </span>
+                          <span className="flex shrink-0 flex-col items-end gap-1">
+                            <ReplyPill status={row.status} />
+                            <span className="text-[11px] text-slate-400">{row.response_time}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
 
             <div>
-              <div className="mb-4 flex items-baseline justify-between gap-3">
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                  Your invitations
-                </h2>
+              <SectionHeading
+                title="Your invitations"
+                action={
+                  <Link href="/invitations" className={sectionLinkClass}>
+                    All invitations
+                  </Link>
+                }
+              />
+              {guestStats && guestStats.pending > 0 && (
                 <Link
                   href="/invitations"
-                  className="text-sm font-medium text-[var(--brand-amber)] hover:underline"
+                  className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-[var(--brand-navy)] transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
                 >
-                  All invitations
+                  <span className="font-semibold">
+                    {guestStats.pending} {guestStats.pending === 1 ? "invitation needs" : "invitations need"} your reply
+                  </span>
+                  <ArrowUpRight className="size-4 shrink-0" />
                 </Link>
+              )}
+              <div className={panel}>
+                {myRecentRSVPs.length === 0 ? (
+                  <EmptyNote icon={Inbox}>
+                    No replies from you yet.{" "}
+                    <Link href="/invitations" className={sectionLinkClass}>
+                      See invitations
+                    </Link>
+                  </EmptyNote>
+                ) : (
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {myRecentRSVPs.slice(0, 5).map((row) => {
+                      const d = new Date(`${row.event_date}T12:00:00`);
+                      return (
+                        <li key={`${row.event_id}-${row.response_time}`}>
+                          <Link
+                            href={`/invite/${row.event_id}`}
+                            className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                          >
+                            <span className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg border border-slate-200 bg-[var(--surface-warm)] dark:border-slate-700">
+                              <span className="text-[9px] font-medium text-slate-500">
+                                {d.toLocaleDateString(undefined, { month: "short" })}
+                              </span>
+                              <span className="font-display text-base leading-none tabular-nums text-[var(--brand-navy)] dark:text-white">
+                                {d.getDate()}
+                              </span>
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-[var(--brand-navy)] dark:text-white">{row.event_name}</span>
+                              <span className="block truncate text-xs text-slate-500">{formatEventDate(row.event_date)}</span>
+                            </span>
+                            <ReplyPill status={row.status} />
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
-
-              {guestStats && guestStats.total > 0 && (
-                <p className="mb-4 text-sm text-slate-500">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {guestStats.pending}
-                  </span>{" "}
-                  waiting for a reply ·{" "}
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {guestStats.confirmed}
-                  </span>{" "}
-                  accepted
-                </p>
-              )}
-
-              {myRecentRSVPs.length === 0 ? (
-                <p className="rounded-2xl bg-[#fbfaf7] px-5 py-8 text-sm text-slate-500 ring-1 ring-black/[0.05] dark:bg-slate-900/50 dark:ring-white/10">
-                  You haven&apos;t responded to any invitations yet.{" "}
-                  <Link href="/events/discover" className="font-medium text-[var(--brand-amber)] hover:underline">
-                    Browse events
-                  </Link>
-                </p>
-              ) : (
-                <ul className="divide-y divide-slate-200/70 dark:divide-slate-800">
-                  {myRecentRSVPs.slice(0, 6).map((row) => (
-                    <li key={`${row.event_id}-${row.response_time}`}>
-                      <Link
-                        href={`/invite/${row.event_id}`}
-                        className="flex items-center gap-3 py-3.5 transition hover:opacity-80"
-                      >
-                        <div className="flex size-9 shrink-0 flex-col items-center justify-center rounded-lg bg-slate-900 text-white dark:bg-white dark:text-slate-900">
-                          <span className="text-[8px] font-semibold uppercase tracking-wider opacity-70">
-                            {new Date(`${row.event_date}T12:00:00`).toLocaleDateString(undefined, {
-                              month: "short",
-                            })}
-                          </span>
-                          <span className="text-sm font-semibold leading-none tabular-nums">
-                            {new Date(`${row.event_date}T12:00:00`).getDate()}
-                          </span>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
-                            {row.event_name}
-                          </p>
-                          <p className="truncate text-xs text-slate-500">
-                            {formatEventDate(row.event_date)}
-                          </p>
-                        </div>
-                        <p className={`shrink-0 text-xs font-semibold ${statusTone(row.status)}`}>
-                          {statusLabel(row.status)}
-                        </p>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
           </section>
         </>

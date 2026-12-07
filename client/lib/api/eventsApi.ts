@@ -174,7 +174,7 @@ export type UpsertInvitationCardRequest = {
 export const eventsApi = createApi({
   reducerPath: "eventsApi",
   baseQuery: axiosBaseQuery(),
-  tagTypes: ["Events", "Event", "EventInvites", "InvitationCard"],
+  tagTypes: ["Events", "Event", "EventInvites", "EventSeating", "EventGuests", "InvitationCard"],
   endpoints: (builder) => ({
     createEvent: builder.mutation<EventResponse, CreateEventRequest>({
       query: (body) => ({ url: "/api/v1/events", method: "POST", body }),
@@ -229,7 +229,8 @@ export const eventsApi = createApi({
     }),
     getEventSeating: builder.query<EventTableResponse[], string>({
       query: (eventId) => `/api/v1/events/${eventId}/seating`,
-      providesTags: ["EventInvites"],
+      // Per-event tag lets live updates refetch just this event's seating.
+      providesTags: (_result, _err, eventId) => [{ type: "EventSeating", id: eventId }, "EventInvites"],
     }),
     createEventTable: builder.mutation<EventTableResponse, { eventId: string; body: CreateEventTableRequest }>({
       query: ({ eventId, body }) => ({
@@ -319,7 +320,7 @@ export const eventsApi = createApi({
     getEventInvites: builder.query<PaginatedInvitesResponse, { eventId: string; limit?: number; offset?: number }>({
       query: ({ eventId, limit = 50, offset = 0 }) =>
         `/api/v1/events/${eventId}/invites?limit=${limit}&offset=${offset}`,
-      providesTags: ["EventInvites"],
+      providesTags: (_result, _err, { eventId }) => [{ type: "EventGuests", id: eventId }, "EventInvites"],
     }),
     getInvitationCard: builder.query<InvitationCardResponse, string>({
       query: (eventId) => `/api/v1/events/${eventId}/invitation-card`,

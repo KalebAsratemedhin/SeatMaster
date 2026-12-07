@@ -10,9 +10,7 @@ import {
   useGetEventInvitesQuery,
   useGetMyInvitationsQuery,
   useGetEventSeatingQuery,
-  useCreateEventTableMutation,
   useDeleteEventTableMutation,
-  useUpdateEventTableMutation,
 } from "@/lib/api/eventsApi";
 import { useListCommentsQuery, useCreateCommentMutation, type EventCommentResponse } from "@/lib/api/commentsApi";
 import {
@@ -22,6 +20,7 @@ import {
   type EventChatMessageResponse,
 } from "@/lib/api/chatApi";
 import { useChatWebSocket } from "@/lib/hooks/useChatWebSocket";
+import { useEventLiveUpdates } from "@/lib/hooks/useEventLiveUpdates";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,10 +33,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Pencil, Trash2, MapPin, Calendar, Clock, Table2, Plus, Loader2, MessageSquare, Send, ArrowLeft, Reply, Eye, Check, Share2 } from "lucide-react";
+import { Pencil, Trash2, MapPin, Calendar, Clock, Loader2, MessageSquare, Send, ArrowLeft, Reply, Eye, Check, Share2 } from "lucide-react";
 import { SeatingChartFloor } from "@/components/events/seating-chart-floor";
 import { EventGuestList } from "@/components/events/event-guest-list";
 import { InviteGuestsDialog } from "@/components/events/invite-guests-dialog";
+import { EventSeatingPanel } from "@/components/events/event-seating-panel";
 import {
   EventCardPreview,
   LatestReplies,
@@ -48,14 +48,6 @@ import {
 import { InviteDeliveryIssues } from "@/components/events/invite-delivery-issues";
 import { EventSetupChecklist } from "@/components/events/event-setup-checklist";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { getInitialsFromName } from "@/lib/user-display";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { formatEventDateLong, formatEventTimeRange } from "@/lib/eventDateTime";
@@ -103,17 +95,13 @@ export default function EventDetailPage() {
     myInvitationsData?.items?.some((inv) => inv.event.id === id)
   );
   const invites = invitesData?.items ?? [];
+  // Host: seating, guest list and reply stats update live as guests respond.
+  const { connected: liveConnected } = useEventLiveUpdates(isOwner ? id : null, token);
   const invitesTotal = invitesData?.total ?? invites.length;
   const { data: seating = [] } = useGetEventSeatingQuery(id, {
     skip: !id || !token,
   });
-  const [createTable, { isLoading: isCreatingTable }] = useCreateEventTableMutation();
   const [deleteTable, { isLoading: isDeletingTable }] = useDeleteEventTableMutation();
-  const [updateEventTable] = useUpdateEventTableMutation();
-  const [newTableCapacity, setNewTableCapacity] = useState(6);
-  const [newTableShape, setNewTableShape] = useState<"round" | "rectangular" | "grid">("round");
-  const [newTableRows, setNewTableRows] = useState(2);
-  const [newTableColumns, setNewTableColumns] = useState(3);
 
   const seatIdToLabel = (() => {
     const m: Record<string, string> = {};
@@ -322,14 +310,14 @@ export default function EventDetailPage() {
             <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-stretch gap-1.5 px-3 pt-3 opacity-0 transition-all duration-200 -translate-y-2 group-hover/card:pointer-events-auto group-hover/card:translate-y-0 group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:translate-y-0 group-focus-within/card:opacity-100">
               <Link
                 href={invitePath}
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-white/95 text-[13px] font-semibold text-[var(--brand-navy)] shadow-md ring-1 ring-black/5 backdrop-blur transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-white/95 text-[13px] font-semibold text-[var(--brand-navy)] shadow-md ring-1 ring-black/5 backdrop-blur transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Eye className="size-3.5" />
                 Preview
               </Link>
               <Link
                 href={`/events/${event.id}/invitation-card`}
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[var(--brand-navy)]/95 text-[13px] font-semibold text-white shadow-md backdrop-blur transition-colors hover:bg-[var(--brand-navy)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-amber)]"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[var(--brand-navy)]/95 text-[13px] font-semibold text-white shadow-md backdrop-blur transition-colors hover:bg-[var(--brand-navy)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Pencil className="size-3.5" />
                 Edit
@@ -406,7 +394,7 @@ export default function EventDetailPage() {
           </div>
 
           <div className="md:col-span-2 lg:col-span-1">
-            <RepliesSummary invites={invites} invitesTotal={invitesTotal} seating={seating} />
+            <RepliesSummary invites={invites} invitesTotal={invitesTotal} seating={seating} live={liveConnected} />
           </div>
         </section>
 
@@ -469,7 +457,7 @@ export default function EventDetailPage() {
                 onOpenSeating={() => setActiveTab("seating")}
               />
             )}
-            {activeTab !== "invites" && (
+            {activeTab !== "invites" && activeTab !== "seating" && (
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/60">
                 {activeTab === "comments" && (
             <section className="rounded-none border-0 overflow-visible bg-transparent backdrop-blur-none">
@@ -724,185 +712,24 @@ export default function EventDetailPage() {
                     </div>
                   </section>
                 )}
-                {activeTab === "seating" && token && (
-                  isOwner ? (
-                  <div className="rounded-none border-0 overflow-visible bg-transparent backdrop-blur-none">
-                <div className="px-6 py-5 border-b border-gray-200 dark:border-gray-800">
-                  <h2 className="text-lg font-semibold text-[var(--brand-navy)] dark:text-white flex items-center gap-2">
-                    <Table2 className="size-5 text-[var(--primary)]" />
-                    Seating Arrangement
-                  </h2>
-                  <p className="text-slate-500 text-sm mt-0.5">
-                    Add tables or sitting areas below; guests can pick a seat when they RSVP.
-                  </p>
-                </div>
-                <div className="p-4 sm:p-6 space-y-4">
-                  <div className="flex flex-wrap items-end gap-4 mb-6">
-                    <form
-                      className="flex flex-wrap items-end gap-4"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const body =
-                          newTableShape === "grid"
-                            ? { shape: "grid" as const, rows: newTableRows, columns: newTableColumns }
-                            : { shape: newTableShape, capacity: newTableCapacity };
-                        createTable({ eventId: id, body })
-                          .unwrap()
-                          .then(() => {
-                            setNewTableCapacity(6);
-                            setNewTableShape("round");
-                            setNewTableRows(2);
-                            setNewTableColumns(3);
-                          })
-                          .catch(() => {});
-                      }}
-                    >
-                      <div className="space-y-1">
-                        <Label className="text-xs font-medium">Arrangement</Label>
-                        <Select
-                          value={newTableShape}
-                          onValueChange={(v) =>
-                            setNewTableShape(v as "round" | "rectangular" | "grid")
-                          }
-                        >
-                          <SelectTrigger className="w-36 rounded-lg h-9">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="round">Round</SelectItem>
-                            <SelectItem value="rectangular">Rectangular</SelectItem>
-                            <SelectItem value="grid">Sitting area (grid)</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {newTableShape === "grid" ? (
-                        <>
-                          <div className="space-y-1">
-                            <Label className="text-xs font-medium">Rows</Label>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={100}
-                              value={newTableRows}
-                              onChange={(e) =>
-                                setNewTableRows(Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1)))
-                              }
-                              className="w-16 rounded-lg h-9"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs font-medium">Columns</Label>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={100}
-                              value={newTableColumns}
-                              onChange={(e) =>
-                                setNewTableColumns(Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1)))
-                              }
-                              className="w-16 rounded-lg h-9"
-                            />
-                          </div>
-                          <span className="text-xs text-[#617589] self-center">
-                            {newTableRows * newTableColumns} seats
-                          </span>
-                        </>
-                      ) : (
-                        <div className="space-y-1">
-                          <Label className="text-xs font-medium">Capacity</Label>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={50}
-                            value={newTableCapacity}
-                            onChange={(e) =>
-                              setNewTableCapacity(parseInt(e.target.value, 10) || 6)
-                            }
-                            className="w-20 rounded-lg h-9"
-                          />
-                        </div>
-                      )}
-                      <Button
-                        type="submit"
-                        disabled={
-                          isCreatingTable ||
-                          (newTableShape === "grid" &&
-                            (newTableRows < 1 || newTableColumns < 1 ||
-                              newTableRows > 100 || newTableColumns > 100))
-                        }
-                        className="bg-primary text-primary-foreground hover:bg-primary/90 h-9 rounded-lg font-bold text-sm"
-                      >
-                        {isCreatingTable ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                          <Plus className="size-4" />
-                        )}
-                        Add Table
-                      </Button>
-                    </form>
-                  </div>
-                  {seating.length > 0 ? (
-                    <SeatingChartFloor
-                      tables={seating}
-                      showDelete
-                      onDeleteTable={(tableId) => {
-                        setTableToDeleteId(tableId);
-                        setDeleteTableDialogOpen(true);
-                      }}
-                      onPositionChange={(tableId, x, y) => {
-                        updateEventTable({
-                          eventId: id,
-                          tableId,
-                          body: { position_x: x, position_y: y },
-                        }).catch(() => {});
-                      }}
-                      onDuplicateTable={(source) => {
-                        const shape = (source.shape || "round").toLowerCase() as
-                          | "round"
-                          | "rectangular"
-                          | "grid";
-                        const body =
-                          shape === "grid"
-                            ? {
-                                shape: "grid" as const,
-                                rows: source.rows || 2,
-                                columns: source.columns || 3,
-                              }
-                            : {
-                                shape,
-                                capacity: source.capacity || 6,
-                              };
-                        const offsetX = Math.min(92, (source.position_x ?? 40) + 8);
-                        const offsetY = Math.min(90, (source.position_y ?? 40) + 8);
-                        createTable({ eventId: id, body })
-                          .unwrap()
-                          .then((created) =>
-                            updateEventTable({
-                              eventId: id,
-                              tableId: created.id,
-                              body: { position_x: offsetX, position_y: offsetY },
-                            }).unwrap()
-                          )
-                          .catch(() => {});
-                      }}
-                    />
-                  ) : (
-                    <p className="text-sm text-muted-foreground py-6">No tables yet. Add one above to build your seating chart.</p>
-                  )}
-                </div>
               </div>
-                  ) : (
-                  <div className="px-6 py-8">
-                    <p className="text-sm text-muted-foreground mb-4">View the seating chart when you RSVP to choose your seat.</p>
-                    {seating.length > 0 ? (
-                      <SeatingChartFloor tables={seating} showDelete={false} />
-                    ) : (
-                      <p className="text-sm text-muted-foreground">No seating arrangement for this event yet.</p>
-                    )}
-                  </div>
-                  )
-                )}
-              </div>
+            )}
+            {activeTab === "seating" && token && (
+              isOwner ? (
+                <EventSeatingPanel
+                  eventId={id}
+                  tables={seating}
+                  invites={invites}
+                  onDeleteTable={(tableId) => {
+                    setTableToDeleteId(tableId);
+                    setDeleteTableDialogOpen(true);
+                  }}
+                />
+              ) : seating.length > 0 ? (
+                <SeatingChartFloor tables={seating} showDelete={false} />
+              ) : (
+                <p className="py-6 text-sm text-muted-foreground">No seating arrangement for this event yet.</p>
+              )
             )}
           </div>
 

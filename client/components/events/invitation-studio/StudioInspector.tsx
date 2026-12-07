@@ -211,7 +211,7 @@ function IconChoice({
 }
 
 const fieldClass =
-  "h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-[13.5px] text-[var(--brand-navy)] focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-[var(--brand-amber)]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white";
+  "h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-[13.5px] text-[var(--brand-navy)] focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-ring/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

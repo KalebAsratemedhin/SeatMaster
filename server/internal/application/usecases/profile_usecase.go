@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/dto"
@@ -127,4 +128,30 @@ func (uc *ProfileUseCase) DeleteAccount(ctx context.Context, userID string, req 
 		return ErrUserNotFound
 	}
 	return nil
+}
+
+// maxUserSearchLimit caps one page of directory search results.
+const maxUserSearchLimit = 25
+
+// SearchUsers finds other users by partial email or name.
+func (uc *ProfileUseCase) SearchUsers(ctx context.Context, viewerID, query string, limit, offset int) (*dto.UserSearchResponse, error) {
+	if limit <= 0 || limit > maxUserSearchLimit {
+		limit = maxUserSearchLimit
+	}
+	users, total, err := uc.userRepo.Search(ctx, query, viewerID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]dto.UserSearchHit, 0, len(users))
+	for _, u := range users {
+		items = append(items, dto.UserSearchHit{
+			ID:          u.ID,
+			Email:       u.Email,
+			FirstName:   u.FirstName,
+			LastName:    u.LastName,
+			DisplayName: strings.TrimSpace(u.FirstName + " " + u.LastName),
+			AvatarURL:   u.AvatarURL,
+		})
+	}
+	return &dto.UserSearchResponse{Items: items, Total: total}, nil
 }

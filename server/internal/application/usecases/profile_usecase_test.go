@@ -54,6 +54,9 @@ func (f *fakeUserRepo) UpdatePassword(ctx context.Context, userID string, hashed
 	u.UpdatedAt = time.Now()
 	return nil
 }
+func (f *fakeUserRepo) Search(ctx context.Context, query, excludeID string, limit, offset int) ([]*entities.User, int64, error) {
+	return nil, 0, nil
+}
 func (f *fakeUserRepo) Delete(ctx context.Context, id string) error {
 	if _, ok := f.users[id]; !ok {
 		return errors.New("not found")

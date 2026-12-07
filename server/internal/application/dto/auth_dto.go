@@ -47,3 +47,17 @@ type DeleteAccountRequest struct {
 type OkResponse struct {
 	OK bool `json:"ok"`
 }
+// UserSearchHit is the public subset of a user returned by directory search.
+type UserSearchHit struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	FirstName   string `json:"first_name"`
+	LastName    string `json:"last_name"`
+	DisplayName string `json:"display_name"`
+	AvatarURL   string `json:"avatar_url"`
+}
+
+type UserSearchResponse struct {
+	Items []UserSearchHit `json:"items"`
+	Total int64           `json:"total"`
+}

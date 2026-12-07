@@ -13,7 +13,7 @@ import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { SettingsSection } from "@/components/settings/settings-section";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { getInitialsFromEmail } from "@/lib/user-display";
 import { getErrorMessage } from "@/lib/api/errors";
@@ -81,9 +81,9 @@ function ProfileForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <div className="flex flex-col items-center gap-4">
-        <div className="relative">
-          <Avatar className="h-24 w-24 border-2 border-border">
+      <div className="flex items-center gap-5">
+        <div className="relative shrink-0">
+          <Avatar className="h-20 w-20 border-2 border-border">
             {displayAvatar ? (
               <AvatarImage
                 src={displayAvatar}
@@ -95,8 +95,11 @@ function ProfileForm({
               {initials}
             </AvatarFallback>
           </Avatar>
-          <label className="absolute bottom-0 right-0 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90">
-            <Camera className="size-4" />
+          <label
+            className="absolute -bottom-1 -right-1 flex size-8 cursor-pointer items-center justify-center rounded-full bg-[var(--brand-navy)] text-white shadow-md ring-2 ring-white hover:bg-[var(--brand-navy)]/90 dark:ring-slate-900"
+            aria-label="Change profile picture"
+          >
+            <Camera className="size-3.5" />
             <input
               type="file"
               accept="image/jpeg,image/png,image/gif,image/webp"
@@ -105,9 +108,13 @@ function ProfileForm({
             />
           </label>
         </div>
-        <p className="text-xs text-muted-foreground">
-          JPEG, PNG, GIF or WebP. Max 5MB.
-        </p>
+        <div className="min-w-0">
+          <p className="truncate font-medium text-[var(--brand-navy)] dark:text-white">
+            {[firstName.trim(), lastName.trim()].filter(Boolean).join(" ") || profile.email}
+          </p>
+          <p className="truncate text-sm text-slate-500">{profile.email}</p>
+          <p className="mt-1 text-xs text-slate-400">JPEG, PNG, GIF or WebP, up to 5 MB.</p>
+        </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
@@ -142,15 +149,10 @@ function ProfileForm({
           className="rounded-lg"
         />
       </div>
-      <p className="text-sm text-muted-foreground">
-        Email:{" "}
-        <span className="font-medium text-foreground">{profile.email}</span>{" "}
-        (cannot be changed here)
-      </p>
       {updateError && (
         <p className="text-sm text-destructive">{getErrorMessage(updateError)}</p>
       )}
-      <Button type="submit" disabled={isUpdating}>
+      <Button type="submit" disabled={isUpdating} className="rounded-xl">
         {isUpdating ? (
           <>
             <Loader2 className="mr-2 size-4 animate-spin" />
@@ -171,14 +173,11 @@ export function ProfileSection() {
   });
 
   return (
-    <Card id="profile">
-      <CardHeader>
-        <h2 className="text-lg font-semibold">Profile</h2>
-        <p className="text-sm text-muted-foreground">
-          Name, phone, and profile picture.
-        </p>
-      </CardHeader>
-      <CardContent>
+    <SettingsSection
+      id="profile"
+      title="Profile"
+      description="Your name and picture are what hosts and guests see. Your email is used to sign in and can't be changed here."
+    >
         {isLoading || !profile || !token ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : (
@@ -188,7 +187,6 @@ export function ProfileSection() {
             token={token}
           />
         )}
-      </CardContent>
-    </Card>
+    </SettingsSection>
   );
 }

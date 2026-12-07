@@ -20,6 +20,7 @@ import { useListCommentsQuery } from "@/lib/api/commentsApi";
 import { formatEventDateLong, formatEventTimeRange } from "@/lib/eventDateTime";
 import { WhenWhereCard, eventCountdown } from "@/components/events/event-organizer-overview";
 import { SceneBackdrop } from "@/components/events/invitation-scene";
+import { useEventLiveUpdates } from "@/lib/hooks/useEventLiveUpdates";
 import { parseCardDocument } from "@/lib/invitationCardDocument";
 import { isDefaultScene, parseScene, sceneIsDark } from "@/lib/invitationScene";
 import { cn } from "@/lib/utils";
@@ -63,6 +64,11 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
   const needsAuthForPrivate = eventErrorStatus === 403;
   const isForbidden =
     !!token && !invLoading && !eventLoading && !!event && event.visibility !== "public" && !isInvited;
+
+  // Live seat availability while the guest is picking. Only once we know they can see the event,
+  // so a refused handshake doesn't keep retrying.
+  const canFollowLive = !!event && (event.visibility === "public" || isInvited);
+  useEventLiveUpdates(canFollowLive ? eventId : null, token);
 
   const setTab = (tab: GuestTab) => {
     router.replace(`/invite/${eventId}?tab=${tab}`, { scroll: false });
@@ -200,8 +206,9 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
         id="reply"
         className={cn(
           "mx-auto grid min-h-[calc(100svh-5rem)] w-full max-w-6xl content-start gap-x-12 gap-y-8 px-1 pb-4 pt-8 sm:px-2 lg:grid-cols-[280px_minmax(0,1fr)] lg:px-4",
-          // On a backdrop, the reply sits on a paper panel so it stays readable.
-          backdrop && "rounded-3xl bg-[var(--surface-warm)]/95 px-4 pb-8 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.5)] backdrop-blur sm:px-6 lg:px-10 lg:pt-10 dark:bg-slate-950/90"
+          // On a backdrop, the reply sits on a solid paper panel so it stays readable. It uses the
+          // same surface as the sticky tab bar and reply bar inside it, so those blend in seamlessly.
+          backdrop && "rounded-3xl bg-[var(--surface-warm)] px-4 pb-8 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.5)] sm:px-6 lg:px-10 lg:pt-10"
         )}
       >
         {/* When & where, plus a way back to the card: stays in view on large screens */}
@@ -258,7 +265,7 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
             </blockquote>
           )}
 
-          <div className="sticky top-0 z-20 mt-8 bg-[var(--surface-warm)] dark:bg-[var(--brand-navy)]">
+          <div className="sticky top-0 z-20 mt-8 bg-[var(--surface-warm)]">
             <div className="flex gap-7 overflow-x-auto border-b border-slate-200 dark:border-slate-800" role="tablist">
               {(
                 [

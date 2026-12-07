@@ -122,7 +122,7 @@ export function EventGuestList({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search guests"
             aria-label="Search guests"
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-[var(--brand-navy)] placeholder:text-slate-400 focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-[var(--brand-amber)]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white [&::-webkit-search-cancel-button]:appearance-none"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-[var(--brand-navy)] placeholder:text-slate-400 focus:border-[var(--brand-amber)]/60 focus:outline-none focus:ring-2 focus:ring-ring/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white [&::-webkit-search-cancel-button]:appearance-none"
           />
         </label>
         <FilterPill
