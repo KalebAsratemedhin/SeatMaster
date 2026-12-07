@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -284,6 +285,10 @@ func (h *EventHandler) RespondToInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.eventUseCase.RespondToInvite(r.Context(), userID, eventID, req.Status, req.SeatID, req.GuestSeatID)
 	if err != nil {
+		if errors.Is(err, usecases.ErrSeatTaken) {
+			respondWithError(w, http.StatusConflict, err.Error())
+			return
+		}
 		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}

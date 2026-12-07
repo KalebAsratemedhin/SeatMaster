@@ -17,6 +17,7 @@ type Router struct {
 	commentHandler         *handlers.CommentHandler
 	chatHandler            *handlers.ChatHandler
 	chatWSHandler          *handlers.ChatWSHandler
+	eventLiveWSHandler     *handlers.EventLiveWSHandler
 	dashboardHandler       *handlers.DashboardHandler
 	invitationCardHandler  *handlers.InvitationCardHandler
 	authMiddleware         *middleware.AuthMiddleware
@@ -30,6 +31,7 @@ func NewRouter(
 	commentHandler *handlers.CommentHandler,
 	chatHandler *handlers.ChatHandler,
 	chatWSHandler *handlers.ChatWSHandler,
+	eventLiveWSHandler *handlers.EventLiveWSHandler,
 	dashboardHandler *handlers.DashboardHandler,
 	invitationCardHandler *handlers.InvitationCardHandler,
 	authMiddleware *middleware.AuthMiddleware,
@@ -42,6 +44,7 @@ func NewRouter(
 		commentHandler:        commentHandler,
 		chatHandler:           chatHandler,
 		chatWSHandler:         chatWSHandler,
+		eventLiveWSHandler:    eventLiveWSHandler,
 		dashboardHandler:      dashboardHandler,
 		invitationCardHandler: invitationCardHandler,
 		authMiddleware:        authMiddleware,
@@ -83,6 +86,7 @@ func (r *Router) SetupRoutes(uploadDir string) *mux.Router {
 	protected.HandleFunc("/events/{id}/chat/threads/{threadId}/messages", r.chatHandler.ListMessages).Methods("GET")
 	protected.HandleFunc("/events/{id}/chat/threads/{threadId}/messages", r.chatHandler.SendMessage).Methods("POST")
 	protected.HandleFunc("/upload/avatar", r.uploadHandler.UploadAvatar).Methods("POST")
+	protected.HandleFunc("/users/search", r.profileHandler.SearchUsers).Methods("GET")
 	protected.HandleFunc("/users/me/password", r.profileHandler.ChangePassword).Methods("PUT")
 	protected.HandleFunc("/users/me", r.profileHandler.GetProfile).Methods("GET")
 	protected.HandleFunc("/users/me", r.profileHandler.UpdateProfile).Methods("PUT")
@@ -109,6 +113,8 @@ func (r *Router) SetupRoutes(uploadDir string) *mux.Router {
 
 	// WebSocket: chat (token in query or header)
 	api.HandleFunc("/ws/chat/threads/{threadId}", r.chatWSHandler.Upgrade).Methods("GET")
+	// WebSocket: live seating (everyone with access) and guest stats (owner) for one event
+	api.HandleFunc("/ws/events/{id}", r.eventLiveWSHandler.Upgrade).Methods("GET")
 
 	return router
 }

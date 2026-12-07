@@ -82,10 +82,13 @@ export function RepliesSummary({
   invites,
   invitesTotal,
   seating,
+  live = false,
 }: {
   invites: EventInviteResponse[];
   invitesTotal: number;
   seating: EventTableResponse[];
+  /** Updates are streaming in; shows a small "Live" marker. */
+  live?: boolean;
 }) {
   const counts = { going: 0, awaiting: 0, declined: 0 };
   for (const inv of invites) counts[guestReply(inv.status)]++;
@@ -98,14 +101,22 @@ export function RepliesSummary({
 
   const legend = [
     { key: "going", label: "Going", value: counts.going, dot: "bg-[var(--brand-navy)] dark:bg-white" },
-    { key: "awaiting", label: "Awaiting", value: counts.awaiting, dot: "bg-amber-500" },
+    { key: "awaiting", label: "Awaiting", value: counts.awaiting, dot: "bg-[var(--brand-amber)]" },
     { key: "declined", label: "Declined", value: counts.declined, dot: "bg-slate-300 dark:bg-slate-600" },
   ];
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/60">
       <div className="flex items-baseline justify-between text-xs font-semibold text-slate-500">
-        <span>Replies</span>
+        <span className="flex items-center gap-2">
+          Replies
+          {live && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400" title="Updates as guests reply">
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+              Live
+            </span>
+          )}
+        </span>
         {total > 0 && <span className="font-medium">{Math.round(pct(responded))}% responded</span>}
       </div>
       <p className="mt-1.5 text-4xl font-semibold tracking-tight text-[var(--brand-navy)] tabular-nums dark:text-white">
@@ -116,7 +127,7 @@ export function RepliesSummary({
       </p>
       <div className="mt-4 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" aria-hidden>
         <span className="bg-[var(--brand-navy)] dark:bg-white" style={{ width: `${pct(counts.going)}%` }} />
-        <span className="bg-amber-500" style={{ width: `${pct(counts.awaiting)}%` }} />
+        <span className="bg-[var(--brand-amber)]" style={{ width: `${pct(counts.awaiting)}%` }} />
         <span className="bg-slate-300 dark:bg-slate-600" style={{ width: `${pct(counts.declined)}%` }} />
       </div>
       <dl className="mt-4 grid grid-cols-3">

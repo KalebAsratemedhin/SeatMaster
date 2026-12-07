@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
@@ -46,7 +46,8 @@ function RsvpFormFields({
     if (inviteStatus === "declined") return "declined";
     return null;
   });
-  const [selectedSeatIds, setSelectedSeatIds] = useState(initialSeatIds);
+  /** What the guest clicked; seats someone else has since taken are filtered out below. */
+  const [pickedSeatIds, setSelectedSeatIds] = useState(initialSeatIds);
   const [plusOne, setPlusOne] = useState(initialPlusOne);
   const [dietary, setDietary] = useState("");
   const [justConfirmed, setJustConfirmed] = useState(false);
@@ -56,17 +57,44 @@ function RsvpFormFields({
   const [respondToInvite, { isLoading: isSubmitting, error: submitError }] =
     useRespondToInviteMutation();
 
+  // Seating is live: a seat this guest picked but hasn't sent yet can be taken by someone
+  // else. Such seats drop out of the selection, so they can't submit into a conflict.
+  const takenByOthers = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of seating) {
+      for (const s of t.seats) {
+        if (s.invite_id && s.invite_id !== inviteId) ids.add(s.id);
+      }
+    }
+    return ids;
+  }, [seating, inviteId]);
+  const selectedSeatIds = useMemo(
+    () => pickedSeatIds.filter((sid) => !takenByOthers.has(sid)),
+    [pickedSeatIds, takenByOthers]
+  );
+
+  // Tell the guest once per seat lost.
+  const announcedLost = useRef(new Set<string>());
+  useEffect(() => {
+    const lost = pickedSeatIds.filter((sid) => takenByOthers.has(sid) && !announcedLost.current.has(sid));
+    if (lost.length === 0) return;
+    lost.forEach((sid) => announcedLost.current.add(sid));
+    toast.info(
+      lost.length === 1
+        ? "Someone just took the seat you picked. Please choose another."
+        : "Someone just took the seats you picked. Please choose again."
+    );
+  }, [pickedSeatIds, takenByOthers]);
+
   const handlePlusOneChange = (next: boolean) => {
     setPlusOne(next);
-    if (!next) setSelectedSeatIds((prev) => prev.slice(0, 1));
+    if (!next) setSelectedSeatIds(selectedSeatIds.slice(0, 1));
   };
 
   const handleSeatSelect = (seatId: string) => {
-    setSelectedSeatIds((prev) => {
-      if (prev.includes(seatId)) return prev.filter((x) => x !== seatId);
-      if (prev.length >= maxSeats) return prev;
-      return [...prev, seatId];
-    });
+    // Work from the effective selection so seats lost to other guests don't count.
+    if (selectedSeatIds.includes(seatId)) setSelectedSeatIds(selectedSeatIds.filter((x) => x !== seatId));
+    else if (selectedSeatIds.length < maxSeats) setSelectedSeatIds([...selectedSeatIds, seatId]);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -266,7 +294,7 @@ function RsvpFormFields({
         )}
 
         {/* Summary + send, pinned to the bottom while the form scrolls */}
-        <div className="sticky bottom-0 z-10 -mx-1 mt-2 bg-[var(--surface-warm)]/95 px-1 pb-4 pt-3 backdrop-blur-sm dark:bg-[var(--brand-navy)]/95">
+        <div className="sticky bottom-0 z-10 -mx-1 mt-2 bg-[var(--surface-warm)]/95 px-1 pb-4 pt-3 backdrop-blur-sm">
           <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-[0_10px_30px_-18px_rgba(15,23,41,0.35)] sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500">Your reply</p>
@@ -346,7 +374,7 @@ function ChoiceCard({
   const iconOn = tone === "yes" ? "bg-emerald-600 text-white" : tone === "no" ? "bg-slate-600 text-white" : "bg-[var(--brand-navy)] text-white dark:bg-white dark:text-[var(--brand-navy)]";
   return (
     <label
-      className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border bg-white transition-all hover:-translate-y-0.5 hover:shadow-[0_8px_20px_-14px_rgba(15,23,41,0.4)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--brand-amber)] dark:bg-slate-900 ${
+      className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border bg-white transition-all hover:-translate-y-0.5 hover:shadow-[0_8px_20px_-14px_rgba(15,23,41,0.4)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring dark:bg-slate-900 ${
         compact ? "px-4 py-3" : "px-5 py-4"
       } ${checked ? on : "border-slate-200 dark:border-slate-700"}`}
     >

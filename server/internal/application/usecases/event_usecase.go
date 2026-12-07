@@ -26,6 +26,7 @@ type EventUseCase struct {
 	inviteJobQueue     services.InviteJobQueue
 	userRepo           repositories.UserRepository
 	mailer             services.Mailer
+	notifier           services.EventNotifier
 }
 
 func NewEventUseCase(
@@ -52,7 +53,16 @@ func NewEventUseCase(
 		inviteJobQueue:     inviteJobQueue,
 		userRepo:           userRepo,
 		mailer:             mailer,
+		notifier:           services.NoopEventNotifier{},
 	}
+}
+
+// SetEventNotifier wires live updates (WebSocket hub) after construction.
+func (uc *EventUseCase) SetEventNotifier(n services.EventNotifier) {
+	if n == nil {
+		n = services.NoopEventNotifier{}
+	}
+	uc.notifier = n
 }
 
 // SetInviteJobQueue wires the durable queue after construction (River needs the usecase as worker).
@@ -398,9 +408,14 @@ func (uc *EventUseCase) RespondToInvite(ctx context.Context, userID string, even
 					}
 				}
 			}
+			if err := uc.ensureSeatsFree(ctx, eventID, "", invite.SeatID, invite.GuestSeatID); err != nil {
+				return nil, err
+			}
 			if errCreate := uc.eventInviteRepo.Create(ctx, invite); errCreate != nil {
 				return nil, errCreate
 			}
+			uc.notifier.SeatingChanged(eventID)
+			uc.notifier.GuestsChanged(eventID)
 			return uc.toEventInviteResponse(invite), nil
 		}
 	}
@@ -437,11 +452,47 @@ func (uc *EventUseCase) RespondToInvite(ctx context.Context, userID string, even
 			invite.GuestSeatID = nil
 		}
 	}
+	if err := uc.ensureSeatsFree(ctx, eventID, invite.ID, invite.SeatID, invite.GuestSeatID); err != nil {
+		return nil, err
+	}
 	invite.UpdatedAt = time.Now()
 	if err := uc.eventInviteRepo.Update(ctx, invite); err != nil {
 		return nil, err
 	}
+	uc.notifier.SeatingChanged(eventID)
+	uc.notifier.GuestsChanged(eventID)
 	return uc.toEventInviteResponse(invite), nil
+}
+
+// ErrSeatTaken is returned when a guest picks a seat another invite already holds.
+var ErrSeatTaken = errors.New("that seat was just taken by another guest, please pick another")
+
+// ensureSeatsFree rejects seats already held by a different invite of the event.
+func (uc *EventUseCase) ensureSeatsFree(ctx context.Context, eventID, inviteID string, seatIDs ...*string) error {
+	wanted := map[string]bool{}
+	for _, id := range seatIDs {
+		if id != nil && *id != "" {
+			wanted[*id] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	invites, err := uc.eventInviteRepo.ListByEventID(ctx, eventID)
+	if err != nil {
+		return err
+	}
+	for _, other := range invites {
+		if other.ID == inviteID {
+			continue
+		}
+		for _, held := range []*string{other.SeatID, other.GuestSeatID} {
+			if held != nil && wanted[*held] {
+				return ErrSeatTaken
+			}
+		}
+	}
+	return nil
 }
 
 func (uc *EventUseCase) toEventInviteResponse(inv *entities.EventInvite) *dto.EventInviteResponse {
@@ -614,6 +665,8 @@ func (uc *EventUseCase) createInviteAndSendEmail(ctx context.Context, event *ent
 		return nil, err
 	}
 
+	uc.notifier.GuestsChanged(event.ID)
+
 	invitePath := fmt.Sprintf("/invite/%s", event.ID)
 	_ = uc.mailer.SendInviteEmail(ctx, invite.Email, event.Name, invitePath)
 	return invite, nil
@@ -757,6 +810,7 @@ func (uc *EventUseCase) CreateEventTable(ctx context.Context, ownerID, eventID s
 		_ = uc.eventTableRepo.Delete(ctx, t)
 		return nil, err
 	}
+	uc.notifier.SeatingChanged(eventID)
 	return uc.buildEventTableResponse(ctx, t, seats, nil), nil
 }
 
@@ -901,6 +955,7 @@ func (uc *EventUseCase) UpdateEventTable(ctx context.Context, ownerID, eventID, 
 			seatToInvite[*inv.GuestSeatID] = inv.ID
 		}
 	}
+	uc.notifier.SeatingChanged(eventID)
 	return uc.buildEventTableResponse(ctx, t, seats, seatToInvite), nil
 }
 
@@ -935,6 +990,7 @@ func (uc *EventUseCase) ReorderEventTables(ctx context.Context, ownerID, eventID
 			return err
 		}
 	}
+	uc.notifier.SeatingChanged(eventID)
 	return nil
 }
 
@@ -955,5 +1011,31 @@ func (uc *EventUseCase) DeleteEventTable(ctx context.Context, ownerID, eventID, 
 		return errors.New("table does not belong to this event")
 	}
 	_ = uc.eventSeatRepo.DeleteByTableID(ctx, tableID)
-	return uc.eventTableRepo.Delete(ctx, t)
+	if err := uc.eventTableRepo.Delete(ctx, t); err != nil {
+		return err
+	}
+	// Seat assignments on this table are gone, which also changes the guest list.
+	uc.notifier.SeatingChanged(eventID)
+	uc.notifier.GuestsChanged(eventID)
+	return nil
+}
+
+// LiveAccess reports whether userID (may be empty) may follow live updates for an event,
+// using the same rule as ListEventSeating, and whether they are the owner.
+func (uc *EventUseCase) LiveAccess(ctx context.Context, eventID, userID string) (canView bool, isOwner bool, err error) {
+	event, err := uc.eventRepo.FindByID(ctx, eventID)
+	if err != nil || event == nil {
+		return false, false, err
+	}
+	if userID != "" && event.OwnerID == userID {
+		return true, true, nil
+	}
+	if event.Visibility == entities.VisibilityPublic {
+		return true, false, nil
+	}
+	if userID == "" {
+		return false, false, nil
+	}
+	invited, err := uc.eventInviteRepo.ExistsByEventAndUser(ctx, eventID, userID)
+	return invited, false, err
 }

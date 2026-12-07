@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Fraunces, DM_Sans } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "@/components/providers/store-provider";
+import { NavigationTracker } from "@/lib/navHistory";
 import { AuthHydrator } from "@/components/auth/auth-hydrator";
 import { SessionValidator } from "@/components/auth/session-validator";
 import { Toaster } from "sonner";
@@ -36,6 +37,7 @@ export default function RootLayout({
         <StoreProvider>
           <AuthHydrator />
           <SessionValidator />
+          <NavigationTracker />
           {children}
           <Toaster richColors position="top-center" closeButton />
         </StoreProvider>

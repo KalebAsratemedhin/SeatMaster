@@ -1,14 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { EventTableResponse } from "@/lib/api/eventsApi";
 import {
-  estimateTableFootprintPct,
+  FLOOR_TOP,
+  PLAN_H,
+  PLAN_W,
+  SEAT_R,
+  clampToFloor,
   footprintsOverlap,
-  rectSeatPositions,
-  roundSeatPositions,
-  tableVisualSizePx,
+  pctToPlan,
+  planToPct,
+  tableGeometry,
+  type Point,
   type TableFootprint,
+  type TableGeometry,
 } from "@/lib/seatingLayout";
 
 type SeatingChartFloorProps = {
@@ -19,10 +25,14 @@ type SeatingChartFloorProps = {
   currentInviteId?: string | null;
   showDelete?: boolean;
   onDeleteTable?: (tableId: string) => void;
-  onReorder?: (orderedTableIds: string[]) => void;
   onPositionChange?: (tableId: string, x: number, y: number) => void;
   /** Duplicate a table (shape/capacity); parent creates via API. */
   onDuplicateTable?: (source: EventTableResponse) => void;
+  /** Controlled table selection (optional; falls back to internal state). */
+  selectedTableId?: string | null;
+  onSelectTable?: (tableId: string | null) => void;
+  /** Who sits in a seat (organizer view): shown as initials and on hover. */
+  seatGuestLabel?: (seatId: string) => string | undefined;
 };
 
 type TableClipboard = {
@@ -32,31 +42,45 @@ type TableClipboard = {
   columns?: number | null;
 };
 
+/** Live drag, in plan units. */
 type DragState = {
   tableId: string;
   x: number;
   y: number;
   originX: number;
   originY: number;
-  /** Table center − pointer at grab, so large grids don’t jump to the cursor. */
-  grabOffsetX: number;
-  grabOffsetY: number;
+  /** Table centre − pointer at grab, so tables don't jump to the cursor. */
+  grabDX: number;
+  grabDY: number;
   valid: boolean;
 };
+
+type Hover = { tableId: string; seatId: string };
+
+/** Graph-paper cell, matching the landing page's floor plan. */
+const GRID = 26;
+/** Narrowest the plan is drawn, so seats stay tappable; narrower screens scroll. */
+const MIN_RENDER_PX = 600;
 
 function sortedSeats(t: EventTableResponse) {
   return [...t.seats].sort((a, b) => a.display_order - b.display_order);
 }
 
-function tableVisualSize(t: EventTableResponse) {
-  const full = tableVisualSizePx(
-    t.shape,
-    Math.max(t.capacity, t.seats.length, 1),
-    t.rows,
-    t.columns
-  );
-  // Card body only (footprint helper includes status row).
-  return { width: full.width, height: full.height - 22 };
+function initials(name: string) {
+  return name
+    .split(/[\s@._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("");
+}
+
+function fit(text: string, maxChars: number) {
+  return text.length <= maxChars ? text : `${text.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+function geometryFor(t: EventTableResponse): TableGeometry {
+  return tableGeometry(t.shape, t.seats.length || t.capacity, t.rows, t.columns);
 }
 
 export function SeatingChartFloor({
@@ -67,54 +91,41 @@ export function SeatingChartFloor({
   currentInviteId = null,
   showDelete = false,
   onDeleteTable,
-  onReorder,
   onPositionChange,
   onDuplicateTable,
+  selectedTableId: selectedTableIdProp,
+  onSelectTable,
+  seatGuestLabel,
 }: SeatingChartFloorProps) {
-  const floorRef = useRef<HTMLDivElement>(null);
-  const [floorSize, setFloorSize] = useState({ w: 800, h: 500 });
+  const svgRef = useRef<SVGSVGElement>(null);
+  const paperId = `seating-paper-${useId().replace(/:/g, "")}`;
   const [drag, setDrag] = useState<DragState | null>(null);
-  const [positionOverrides, setPositionOverrides] = useState<
-    Record<string, { x: number; y: number }>
-  >({});
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  /** Optimistic positions (stored %), until the server echoes them back. */
+  const [positionOverrides, setPositionOverrides] = useState<Record<string, Point>>({});
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<TableClipboard | null>(null);
+  const [hover, setHover] = useState<Hover | null>(null);
+
   const canMove = showDelete && !!onPositionChange;
-  const canReorder = showDelete && !!onReorder && !onPositionChange;
   const canEditLayout = showDelete && (!!onPositionChange || !!onDuplicateTable);
 
-  const dragActiveRef = useRef(false);
-  const restingFootprintsRef = useRef<Map<string, TableFootprint>>(new Map());
-  const dragRef = useRef<DragState | null>(null);
-  const dragRafRef = useRef<number | null>(null);
-  const pendingDragRef = useRef<DragState | null>(null);
+  const selectedTableId = selectedTableIdProp !== undefined ? selectedTableIdProp : internalSelectedId;
+  const setSelectedTableId = useCallback(
+    (tableId: string | null) => {
+      setInternalSelectedId(tableId);
+      onSelectTable?.(tableId);
+    },
+    [onSelectTable]
+  );
 
+  const dragRef = useRef<DragState | null>(null);
+  const pendingDragRef = useRef<DragState | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   useEffect(() => {
-    dragActiveRef.current = drag != null;
     dragRef.current = drag;
   }, [drag]);
 
-  useEffect(() => {
-    const el = floorRef.current;
-    if (!el) return;
-    const update = () => {
-      // Resizing mid-drag changes % math and makes large (grid) tables flicker.
-      if (dragActiveRef.current) return;
-      const r = el.getBoundingClientRect();
-      setFloorSize((prev) => {
-        if (Math.abs(prev.w - r.width) < 2 && Math.abs(prev.h - r.height) < 2) {
-          return prev;
-        }
-        return { w: r.width, h: r.height };
-      });
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Drop optimistic overrides once server positions catch up (queue to avoid sync setState-in-effect lint)
+  // Drop optimistic overrides once server positions catch up (queued to avoid sync setState-in-effect).
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -122,10 +133,11 @@ export function SeatingChartFloor({
       setPositionOverrides((prev) => {
         let changed = false;
         const next = { ...prev };
+        const ids = new Set(tables.map((t) => t.id));
         for (const t of tables) {
           const o = next[t.id];
-          if (!o) continue;
           if (
+            o &&
             t.position_x != null &&
             t.position_y != null &&
             Math.abs(t.position_x - o.x) < 0.05 &&
@@ -135,7 +147,6 @@ export function SeatingChartFloor({
             changed = true;
           }
         }
-        const ids = new Set(tables.map((t) => t.id));
         for (const id of Object.keys(next)) {
           if (!ids.has(id)) {
             delete next[id];
@@ -150,114 +161,59 @@ export function SeatingChartFloor({
     };
   }, [tables]);
 
+  /** Tables at rest, with geometry and centre in plan units. */
   const baseItems = useMemo(() => {
     return [...tables]
       .sort((a, b) => a.display_order - b.display_order)
       .map((t, index) => {
+        const geo = geometryFor(t);
         const override = positionOverrides[t.id];
         const hasPosition =
-          t.position_x != null &&
-          t.position_y != null &&
-          (t.position_x !== 0 || t.position_y !== 0);
-        const x = override?.x ?? (hasPosition ? t.position_x! : 20 + (index % 4) * 22);
-        const y = override?.y ?? (hasPosition ? t.position_y! : 25 + Math.floor(index / 4) * 25);
-        return { t, index, x, y };
+          t.position_x != null && t.position_y != null && (t.position_x !== 0 || t.position_y !== 0);
+        const pct =
+          override ??
+          (hasPosition
+            ? { x: t.position_x!, y: t.position_y! }
+            : { x: 20 + (index % 4) * 22, y: 25 + Math.floor(index / 4) * 25 });
+        const c = clampToFloor(pctToPlan(pct.x, pct.y), geo.w, geo.h);
+        return { t, geo, x: c.x, y: c.y };
       });
   }, [tables, positionOverrides]);
 
   const items = useMemo(() => {
     if (!drag) return baseItems;
-    return baseItems.map((item) =>
-      item.t.id === drag.tableId ? { ...item, x: drag.x, y: drag.y } : item
-    );
+    return baseItems.map((item) => (item.t.id === drag.tableId ? { ...item, x: drag.x, y: drag.y } : item));
   }, [baseItems, drag]);
 
-  /** Footprints at resting positions (ignore live drag) for stable collision checks. */
-  const restingFootprints = useMemo(() => {
-    const map = new Map<string, TableFootprint>();
-    for (const { t, x, y } of baseItems) {
-      const size = estimateTableFootprintPct(
-        t.shape,
-        t.capacity,
-        t.rows,
-        t.columns,
-        floorSize.w,
-        floorSize.h
-      );
-      map.set(t.id, { x, y, w: size.w, h: size.h });
-    }
-    return map;
-  }, [baseItems, floorSize]);
-
+  const restingRef = useRef<Map<string, TableFootprint>>(new Map());
   useEffect(() => {
-    restingFootprintsRef.current = restingFootprints;
-  }, [restingFootprints]);
+    restingRef.current = new Map(baseItems.map(({ t, geo, x, y }) => [t.id, { x, y, w: geo.w, h: geo.h }]));
+  }, [baseItems]);
 
-  const clampFloorPct = useCallback((x: number, y: number) => {
-    return {
-      x: Math.max(6, Math.min(94, x)),
-      y: Math.max(8, Math.min(92, y)),
-    };
+  const clientToPlan = useCallback((clientX: number, clientY: number): Point => {
+    const ctm = svgRef.current?.getScreenCTM();
+    if (!ctm) return { x: PLAN_W / 2, y: PLAN_H / 2 };
+    const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
   }, []);
-
-  const clientToFloorPct = useCallback(
-    (clientX: number, clientY: number) => {
-      const el = floorRef.current;
-      if (!el) return { x: 50, y: 50 };
-      const rect = el.getBoundingClientRect();
-      const x = ((clientX - rect.left) / Math.max(rect.width, 1)) * 100;
-      const y = ((clientY - rect.top) / Math.max(rect.height, 1)) * 100;
-      return clampFloorPct(x, y);
-    },
-    [clampFloorPct]
-  );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent, tableId: string, x: number, y: number) => {
+      if (!canEditLayout) return;
       e.stopPropagation();
-      if (!canMove) {
-        if (canEditLayout) setSelectedTableId(tableId);
-        return;
-      }
-      if ((e.target as HTMLElement).closest("button")) {
-        if (canEditLayout) setSelectedTableId(tableId);
-        return;
-      }
-      e.preventDefault();
-      const pointer = clientToFloorPct(e.clientX, e.clientY);
       setSelectedTableId(tableId);
-      setDrag({
-        tableId,
-        x,
-        y,
-        originX: x,
-        originY: y,
-        grabOffsetX: x - pointer.x,
-        grabOffsetY: y - pointer.y,
-        valid: true,
-      });
-      try {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
+      if (!canMove || e.button !== 0) return;
+      e.preventDefault();
+      const pointer = clientToPlan(e.clientX, e.clientY);
+      setHover(null);
+      setDrag({ tableId, x, y, originX: x, originY: y, grabDX: x - pointer.x, grabDY: y - pointer.y, valid: true });
     },
-    [canMove, canEditLayout, clientToFloorPct]
+    [canEditLayout, canMove, clientToPlan, setSelectedTableId]
   );
-
-  const clearSelection = useCallback(() => {
-    setSelectedTableId(null);
-  }, []);
 
   const copySelected = useCallback(() => {
     const t = tables.find((x) => x.id === selectedTableId);
-    if (!t) return;
-    setClipboard({
-      shape: t.shape,
-      capacity: t.capacity,
-      rows: t.rows,
-      columns: t.columns,
-    });
+    if (t) setClipboard({ shape: t.shape, capacity: t.capacity, rows: t.rows, columns: t.columns });
   }, [tables, selectedTableId]);
 
   const pasteClipboard = useCallback(() => {
@@ -277,23 +233,20 @@ export function SeatingChartFloor({
     if (!canEditLayout) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-        return;
-      }
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       if (e.key === "Escape") {
         setSelectedTableId(null);
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "c") {
+      const key = e.key.toLowerCase();
+      if (mod && key === "c") {
         e.preventDefault();
         copySelected();
-      }
-      if (mod && e.key.toLowerCase() === "v") {
+      } else if (mod && key === "v") {
         e.preventDefault();
         pasteClipboard();
-      }
-      if (mod && e.key.toLowerCase() === "d" && selectedTableId && onDuplicateTable) {
+      } else if (mod && key === "d" && selectedTableId && onDuplicateTable) {
         e.preventDefault();
         const t = tables.find((x) => x.id === selectedTableId);
         if (t) onDuplicateTable(t);
@@ -301,69 +254,50 @@ export function SeatingChartFloor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canEditLayout, copySelected, pasteClipboard, selectedTableId, onDuplicateTable, tables]);
+  }, [canEditLayout, copySelected, pasteClipboard, selectedTableId, setSelectedTableId, onDuplicateTable, tables]);
 
   const dragTableId = drag?.tableId ?? null;
-
   useEffect(() => {
     if (!dragTableId || !canMove) return;
 
     const overlaps = (tableId: string, x: number, y: number) => {
-      const map = restingFootprintsRef.current;
-      const moving = map.get(tableId);
+      const moving = restingRef.current.get(tableId);
       if (!moving) return false;
-      const candidate: TableFootprint = { ...moving, x, y };
-      for (const [id, other] of map) {
-        if (id === tableId) continue;
-        if (footprintsOverlap(candidate, other)) return true;
+      const candidate = { ...moving, x, y };
+      for (const [id, other] of restingRef.current) {
+        if (id !== tableId && footprintsOverlap(candidate, other)) return true;
       }
       return false;
     };
 
-    const flushDrag = () => {
+    const flush = () => {
       dragRafRef.current = null;
-      const next = pendingDragRef.current;
-      if (!next) return;
-      setDrag(next);
+      if (pendingDragRef.current) setDrag(pendingDragRef.current);
     };
 
     const onMove = (e: PointerEvent) => {
-      const current = dragRef.current;
-      if (!current) return;
-      const pointer = clientToFloorPct(e.clientX, e.clientY);
-      const next = clampFloorPct(
-        pointer.x + current.grabOffsetX,
-        pointer.y + current.grabOffsetY
-      );
-      const valid = !overlaps(current.tableId, next.x, next.y);
-      pendingDragRef.current = { ...current, x: next.x, y: next.y, valid };
-      if (dragRafRef.current == null) {
-        dragRafRef.current = requestAnimationFrame(flushDrag);
-      }
+      const current = pendingDragRef.current ?? dragRef.current;
+      const resting = current && restingRef.current.get(current.tableId);
+      if (!current || !resting) return;
+      const pointer = clientToPlan(e.clientX, e.clientY);
+      const next = clampToFloor({ x: pointer.x + current.grabDX, y: pointer.y + current.grabDY }, resting.w, resting.h);
+      pendingDragRef.current = { ...current, x: next.x, y: next.y, valid: !overlaps(current.tableId, next.x, next.y) };
+      if (dragRafRef.current == null) dragRafRef.current = requestAnimationFrame(flush);
     };
 
     const onUp = () => {
       if (dragRafRef.current != null) {
         cancelAnimationFrame(dragRafRef.current);
         dragRafRef.current = null;
-        if (pendingDragRef.current) setDrag(pendingDragRef.current);
       }
       const current = pendingDragRef.current ?? dragRef.current;
       pendingDragRef.current = null;
       setDrag(null);
-      if (!current) return;
-      if (!current.valid) return;
-      if (
-        Math.abs(current.x - current.originX) < 0.2 &&
-        Math.abs(current.y - current.originY) < 0.2
-      ) {
-        return;
-      }
-      setPositionOverrides((prev) => ({
-        ...prev,
-        [current.tableId]: { x: current.x, y: current.y },
-      }));
-      onPositionChange?.(current.tableId, current.x, current.y);
+      if (!current || !current.valid) return;
+      if (Math.abs(current.x - current.originX) < 1 && Math.abs(current.y - current.originY) < 1) return;
+      const pct = planToPct({ x: current.x, y: current.y });
+      setPositionOverrides((prev) => ({ ...prev, [current.tableId]: pct }));
+      onPositionChange?.(current.tableId, pct.x, pct.y);
     };
 
     window.addEventListener("pointermove", onMove, { passive: true });
@@ -375,315 +309,339 @@ export function SeatingChartFloor({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [dragTableId, canMove, clientToFloorPct, clampFloorPct, onPositionChange]);
+  }, [dragTableId, canMove, clientToPlan, onPositionChange]);
 
-  // Fixed canvas size — growing the floor with table positions reflows % math and
-  // makes large grids feel like they’re shoving space around.
-  const floorMinHeight = 560;
-  const floorMinWidth = 720;
+  // Bring a table picked from outside the floor (e.g. a side list) into view.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selectedTableIdProp) return;
+    const el = scrollRef.current?.querySelector(`[data-table-id="${CSS.escape(selectedTableIdProp)}"]`);
+    el?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [selectedTableIdProp]);
 
-  const renderTableCard = (t: EventTableResponse, isDragging: boolean, dragValid: boolean) => {
-    const seats = sortedSeats(t);
-    const assigned = seats.filter((s) => s.invite_id != null).length;
-    const isFull = assigned >= t.capacity;
-    const shape = (t.shape ?? "").toLowerCase();
-    const isRect = shape === "rectangular";
-    const isGrid = shape === "grid";
-    const isRound = !isRect && !isGrid;
-    const visual = tableVisualSize(t);
-    const aspectW = visual.width;
-    const aspectH = visual.height;
-    const seatPositions = isRound
-      ? roundSeatPositions(seats.length, 50)
-      : isRect
-        ? rectSeatPositions(seats.length, aspectW, aspectH)
-        : [];
+  const selectedTable = tables.find((t) => t.id === selectedTableId) ?? null;
 
-    const cols = Math.max(
-      1,
-      t.columns ?? Math.ceil(Math.sqrt(Math.max(seats.length, 1)))
-    );
-    const rows = Math.max(
-      1,
-      t.rows ?? Math.ceil(Math.max(seats.length, 1) / cols)
-    );
+  type SeatState = "mine" | "taken" | "open";
+  const seatState = (seat: EventTableResponse["seats"][number]): SeatState => {
+    if (selectable && selectedSeatIds.includes(seat.id)) return "mine";
+    if (currentInviteId != null && seat.invite_id === currentInviteId) {
+      // While picking, the guest's old seat only counts as theirs if it's still selected.
+      return selectable ? "open" : "mine";
+    }
+    return seat.invite_id != null ? "taken" : "open";
+  };
 
-    // Keep seat dots readable but not piled when capacity is high
-    const borderSeatPx = Math.max(
-      12,
-      Math.min(22, Math.floor((isRound ? visual.width : Math.min(visual.width, visual.height)) / (Math.max(seats.length, 1) * 0.45 + 4)))
-    );
-    const gridSeatPx = Math.max(
-      12,
-      Math.min(20, Math.floor(Math.min(visual.width / cols, visual.height / rows) * 0.55))
-    );
+  /** Hover label, drawn above the seat like on the landing page. */
+  const tip = (() => {
+    if (!hover || drag) return null;
+    const item = items.find((i) => i.t.id === hover.tableId);
+    if (!item) return null;
+    const seats = sortedSeats(item.t);
+    const idx = seats.findIndex((s) => s.id === hover.seatId);
+    const seat = seats[idx];
+    const pos = item.geo.seats[idx];
+    if (!seat || !pos) return null;
+    const state = seatState(seat);
+    const who =
+      state === "mine"
+        ? selectable
+          ? "Your pick"
+          : "Your seat"
+        : state === "taken"
+          ? (seatGuestLabel?.(seat.id) ?? "Taken")
+          : "Open seat";
+    const text = `${who} · ${item.t.name}, seat ${seat.label}`;
+    const width = text.length * 6.2 + 20;
+    const x = Math.min(PLAN_W - width / 2 - 4, Math.max(width / 2 + 4, item.x + pos.x));
+    const y = Math.max(28, item.y + pos.y - SEAT_R - 8);
+    return { x, y, text, width, open: state === "open" };
+  })();
 
-    const tableLabel = (
-      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-[1] px-2">
-        <span
-          className={`text-[10px] sm:text-xs font-bold text-center leading-tight ${
-            isFull ? "text-primary" : "text-[#111418] dark:text-white group-hover:text-primary"
-          }`}
-        >
-          {t.name.toUpperCase()}
-        </span>
-        <span className="text-[9px] sm:text-[10px] text-[#617589] text-center">
-          {assigned}/{t.capacity}
-        </span>
-      </div>
-    );
-
-    const seatClass = (s: (typeof seats)[0]) => {
-      const isMySeat = currentInviteId != null && s.invite_id === currentInviteId;
-      const assignedSeat = s.invite_id != null && !isMySeat;
-      const isSelected = selectable && selectedSeatIds.includes(s.id);
-      const canSelect = selectable && (!assignedSeat || isMySeat);
-      return {
-        canSelect,
-        className: `rounded-full border-2 border-slate-400 dark:border-slate-500 shrink-0 shadow-sm
-          ${assignedSeat ? "bg-primary" : isSelected ? "bg-primary ring-2 ring-primary" : canSelect ? "bg-gray-200 dark:bg-gray-700 cursor-pointer hover:ring-2 hover:ring-primary/50" : "bg-gray-100 dark:bg-gray-700"}`,
-      };
-    };
-
-    return (
-      <div
-        className={`flex flex-col items-center gap-2 select-none ${
-          isDragging ? "opacity-90" : ""
-        }`}
-      >
-        <div
-          className={`relative group transition-shadow
-            ${canMove || canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-default"}
-            ${isRound ? "rounded-full" : "rounded-lg"}
-            ${
-              isDragging && !dragValid
-                ? "bg-red-500/10 border-2 border-red-500 ring-4 ring-red-500/20"
-                : isFull
-                  ? "bg-primary/10 border-2 border-primary ring-4 ring-primary/10 shadow-lg"
-                  : "bg-gray-50 dark:bg-gray-800 border-2 border-dashed border-gray-300 dark:border-gray-700 group-hover:border-primary"
+  const renderSeats = (t: EventTableResponse, geo: TableGeometry) =>
+    sortedSeats(t).map((seat, i) => {
+      const p = geo.seats[i];
+      if (!p) return null;
+      const state = seatState(seat);
+      const canPick = selectable && state !== "taken";
+      const guest = state === "taken" ? seatGuestLabel?.(seat.id) : undefined;
+      const isHover = hover?.seatId === seat.id;
+      return (
+        <g
+          key={seat.id}
+          role={canPick ? "button" : undefined}
+          tabIndex={canPick ? 0 : undefined}
+          aria-label={`${t.name}, seat ${seat.label}: ${state === "taken" ? "taken" : state === "mine" ? "selected" : "open"}`}
+          aria-pressed={canPick ? state === "mine" : undefined}
+          className={`outline-none ${canPick ? "cursor-pointer" : ""}`}
+          onPointerEnter={() => setHover({ tableId: t.id, seatId: seat.id })}
+          onPointerLeave={() => setHover((h) => (h?.seatId === seat.id ? null : h))}
+          onFocus={() => setHover({ tableId: t.id, seatId: seat.id })}
+          onBlur={() => setHover(null)}
+          onClick={() => canPick && onSeatSelect?.(seat.id)}
+          onKeyDown={(e) => {
+            if (canPick && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              onSeatSelect?.(seat.id);
             }
-          `}
-          style={{
-            width: visual.width,
-            height: visual.height,
           }}
         >
-          {!isGrid && tableLabel}
-          {isGrid ? (
-            <>
-              <div className="absolute top-1 left-1.5 right-1.5 flex justify-between items-center pointer-events-none z-10">
-                <span
-                  className={`text-[10px] font-bold truncate ${
-                    isFull ? "text-primary" : "text-[#111418] dark:text-white"
-                  }`}
-                >
-                  {t.name.toUpperCase()}
-                </span>
-                <span className="text-[9px] text-[#617589] shrink-0 ml-1">
-                  {assigned}/{t.capacity}
-                </span>
-              </div>
-              <div
-                className="absolute inset-0 grid pt-6 px-1.5 pb-1.5"
-                style={{
-                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                  gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-                  gap: "3px",
-                }}
-              >
-                {seats.map((s) => {
-                  const meta = seatClass(s);
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={`justify-self-center self-center ${meta.className}`}
-                      style={{ width: gridSeatPx, height: gridSeatPx }}
-                      disabled={!meta.canSelect}
-                      onClick={() => meta.canSelect && onSeatSelect?.(s.id)}
-                      title={`${t.name} - Seat ${s.label}`}
-                    />
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            seats.map((s, idx) => {
-              const pos = seatPositions[idx];
-              if (!pos) return null;
-              const meta = seatClass(s);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`absolute z-[2] -translate-x-1/2 -translate-y-1/2 ${meta.className}`}
-                  style={{
-                    left: `${pos.left}%`,
-                    top: `${pos.top}%`,
-                    width: borderSeatPx,
-                    height: borderSeatPx,
-                  }}
-                  disabled={!meta.canSelect}
-                  onClick={() => meta.canSelect && onSeatSelect?.(s.id)}
-                  title={`${t.name} - Seat ${s.label}`}
-                />
-              );
-            })
+          {state === "mine" && (
+            <circle cx={p.x} cy={p.y} r={SEAT_R + 4} strokeWidth={1.5} className="fp-ring fill-none stroke-[var(--brand-amber)]" />
           )}
-          {showDelete && onDeleteTable && (
-            <button
-              type="button"
-              className="absolute -top-1 -right-1 size-6 rounded-full bg-red-500/90 text-white flex items-center justify-center text-xs hover:bg-red-600 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity z-20"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteTable(t.id);
-              }}
-              aria-label={`Delete ${t.name}`}
-            >
-              ×
-            </button>
+          {isHover && state !== "mine" && (
+            <circle
+              cx={p.x}
+              cy={p.y}
+              r={SEAT_R + 4}
+              strokeWidth={1.5}
+              className={`fp-ring fill-none ${
+                state === "open" ? "stroke-[var(--brand-amber)]" : "stroke-[var(--brand-navy)] dark:stroke-slate-200"
+              }`}
+            />
           )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`size-2 rounded-full shrink-0 ${
-              isFull
-                ? "bg-primary"
-                : assigned > 0
-                  ? "bg-primary/70"
-                  : "bg-gray-300 dark:bg-gray-600"
+          <circle
+            cx={p.x}
+            cy={p.y}
+            r={SEAT_R}
+            strokeWidth={1}
+            className={`transition-colors duration-200 ${
+              state === "mine"
+                ? "fill-[var(--brand-amber)] stroke-[var(--brand-amber)]"
+                : state === "taken"
+                  ? "fill-[var(--brand-navy)] stroke-[var(--brand-navy)] dark:fill-slate-300 dark:stroke-slate-300"
+                  : isHover && canPick
+                    ? "fill-white stroke-[var(--brand-amber)] dark:fill-slate-900"
+                    : "fill-white stroke-slate-400 [stroke-dasharray:2_2] dark:fill-slate-900"
             }`}
           />
-          <span className="text-[11px] font-medium text-[#617589]">
-            {isFull
-              ? "Full"
-              : assigned > 0
-                ? `${t.capacity - assigned} left`
-                : "Empty"}
-          </span>
-        </div>
-      </div>
+          {(guest || state === "mine") && (
+            <text
+              x={p.x}
+              y={p.y + 2.8}
+              textAnchor="middle"
+              className={`pointer-events-none text-[7.5px] font-bold tracking-tight ${
+                state === "mine" ? "fill-white" : "fill-white dark:fill-[var(--brand-navy)]"
+              }`}
+            >
+              {state === "mine" ? (selectable ? "✓" : "You") : initials(guest!)}
+            </text>
+          )}
+        </g>
+      );
+    });
+
+  const renderTable = (t: EventTableResponse, geo: TableGeometry, isSelected: boolean, invalid: boolean) => {
+    const taken = t.seats.filter((s) => s.invite_id != null).length;
+    const surface = invalid
+      ? "fill-red-50 stroke-red-400 dark:fill-red-950/40"
+      : isSelected
+        ? "fill-[var(--brand-amber-light)] stroke-[var(--brand-amber)]"
+        : `fill-[var(--surface-warm)] stroke-slate-300 dark:stroke-slate-600 ${
+            canEditLayout ? "group-hover/table:stroke-slate-500" : ""
+          }`;
+    const nameClass = `pointer-events-none font-display transition-colors ${
+      isSelected ? "fill-[var(--brand-amber)]" : "fill-slate-600 dark:fill-slate-300"
+    }`;
+    const countClass = "pointer-events-none text-[9px] tabular-nums fill-slate-400";
+    const strokeWidth = isSelected || invalid ? 1.5 : 1;
+
+    if (geo.kind === "grid") {
+      return (
+        <>
+          <rect
+            x={-geo.w / 2}
+            y={-geo.h / 2}
+            width={geo.w}
+            height={geo.h}
+            rx={2}
+            strokeWidth={strokeWidth}
+            className={`${surface} transition-colors duration-300`}
+          />
+          <text x={-geo.w / 2 + 8} y={-geo.h / 2 + 15} className={`${nameClass} text-[12px]`}>
+            {fit(t.name, Math.max(3, Math.floor((geo.w - 44) / 6.5)))}
+          </text>
+          <text x={geo.w / 2 - 8} y={-geo.h / 2 + 15} textAnchor="end" className={countClass}>
+            {taken}/{t.capacity}
+          </text>
+        </>
+      );
+    }
+    const labelWidth = geo.kind === "round" ? geo.tableR * 1.7 : geo.tableW - 12;
+    return (
+      <>
+        {geo.kind === "round" ? (
+          <circle r={geo.tableR} strokeWidth={strokeWidth} className={`${surface} transition-colors duration-300`} />
+        ) : (
+          <rect
+            x={-geo.tableW / 2}
+            y={-geo.tableH / 2}
+            width={geo.tableW}
+            height={geo.tableH}
+            rx={2}
+            strokeWidth={strokeWidth}
+            className={`${surface} transition-colors duration-300`}
+          />
+        )}
+        <text y={geo.kind === "round" ? 1 : 0} textAnchor="middle" className={`${nameClass} text-[13px]`}>
+          {fit(t.name, Math.max(3, Math.floor(labelWidth / 7)))}
+        </text>
+        <text y={geo.kind === "round" ? 14 : 12} textAnchor="middle" className={countClass}>
+          {taken}/{t.capacity}
+        </text>
+      </>
     );
   };
 
-  return (
-    <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-inner overflow-hidden flex flex-col">
-      <div
-        className="overflow-auto flex-1 min-h-0 scrollbar-thin"
-        style={{ maxHeight: "min(70vh, 600px)" }}
-      >
-        <div
-          className="flex w-full flex-col bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] bg-size-[20px_20px] dark:bg-[radial-gradient(#1f2937_1px,transparent_1px)]"
-          style={{
-            backgroundColor: "var(--chart-bg, #f6f7f8)",
-            minHeight: Math.max(400, floorMinHeight + 60),
-            minWidth: floorMinWidth,
-          }}
-          onPointerDown={(e) => {
-            if (!canEditLayout) return;
-            if ((e.target as HTMLElement).closest("[data-table-id]")) return;
-            clearSelection();
-          }}
-        >
-          <div className="sticky top-0 left-0 right-0 z-20 flex justify-center shrink-0 py-2 px-4 sm:px-6 bg-[#f6f7f8] dark:bg-[#111318]">
-            <div className="w-72 sm:w-96 h-10 sm:h-12 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl flex items-center justify-center shadow-sm">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-[#617589]">
-                Main Stage / Head Table
-              </span>
-            </div>
-          </div>
-          <div
-            ref={floorRef}
-            className="relative w-full flex-1 touch-none pb-8"
-            style={{ minHeight: floorMinHeight }}
-          >
-            {items.map(({ t, x, y }) => {
-              const isDragging = drag?.tableId === t.id;
-              const dragValid = drag?.valid ?? true;
-              const isSelected = selectedTableId === t.id;
-              return (
-                <div
-                  key={t.id}
-                  data-table-id={t.id}
-                  className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 ${
-                    isDragging ? "z-30" : ""
-                  } ${
-                    drag || isDragging
-                      ? ""
-                      : "transition-[left,top] duration-150 ease-out"
-                  } ${isSelected && canEditLayout ? "ring-2 ring-primary/60 ring-offset-2 rounded-xl" : ""}`}
-                  style={{ left: `${x}%`, top: `${y}%` }}
-                  onPointerDown={(e) => handlePointerDown(e, t.id, x, y)}
-                >
-                  {renderTableCard(t, isDragging, dragValid)}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+  const toolbarBtn =
+    "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white";
 
-      <div className="flex flex-wrap justify-between items-center gap-4 px-4 sm:px-6 py-3 border-t border-gray-200 dark:border-gray-800 text-[#617589] text-xs">
-        <div className="flex flex-wrap gap-4 sm:gap-6">
-          <div className="flex items-center gap-2">
-            <span className="size-2.5 rounded-full bg-primary" />
-            <span>Assigned Seat</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="size-2.5 rounded-full bg-gray-200 dark:bg-gray-700" />
-            <span>Available Seat</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="size-2.5 rounded-full border-2 border-dashed border-primary/50" />
-            <span>Table</span>
-          </div>
-        </div>
-        {selectable && (
-          <p className="text-[#617589] text-xs">Click an available seat to select it.</p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {canEditLayout && onDuplicateTable && (
+  return (
+    <div className="relative flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
+      {canEditLayout && selectedTable && (
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+          <span className="max-w-32 truncate px-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+            {selectedTable.name}
+          </span>
+          <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+          {onDuplicateTable && (
             <>
-              <button
-                type="button"
-                className="rounded-md border border-gray-200 px-2 py-1 text-[11px] font-medium hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:hover:bg-gray-800"
-                disabled={!selectedTableId}
-                onClick={copySelected}
-              >
+              <button type="button" className={toolbarBtn} onClick={() => onDuplicateTable(selectedTable)}>
+                Duplicate
+              </button>
+              <button type="button" className={toolbarBtn} onClick={copySelected}>
                 Copy
               </button>
-              <button
-                type="button"
-                className="rounded-md border border-gray-200 px-2 py-1 text-[11px] font-medium hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:hover:bg-gray-800"
-                disabled={!clipboard}
-                onClick={pasteClipboard}
-              >
+              <button type="button" className={toolbarBtn} disabled={!clipboard} onClick={pasteClipboard}>
                 Paste
-              </button>
-              <button
-                type="button"
-                className="rounded-md border border-gray-200 px-2 py-1 text-[11px] font-medium hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:hover:bg-gray-800"
-                disabled={!selectedTableId}
-                onClick={() => {
-                  const t = tables.find((x) => x.id === selectedTableId);
-                  if (t) onDuplicateTable(t);
-                }}
-              >
-                Duplicate
               </button>
             </>
           )}
-          {(canMove || canReorder) && (
-            <p className="text-[#617589] text-xs">
-              {canMove
-                ? "Drag to place · click empty floor or Esc to deselect · ⌘/Ctrl+C/V copy-paste"
-                : "Drag tables or sitting areas to reorder."}
-            </p>
-          )}
-          {drag && !drag.valid && (
-            <p className="text-red-600 text-xs font-medium">Too close to another table</p>
+          {onDeleteTable && (
+            <button
+              type="button"
+              className={`${toolbarBtn} text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50`}
+              onClick={() => onDeleteTable(selectedTable.id)}
+            >
+              Delete
+            </button>
           )}
         </div>
+      )}
+
+      <div ref={scrollRef} className="scrollbar-thin overflow-x-auto">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${PLAN_W} ${PLAN_H}`}
+          className={`block h-auto w-full select-none ${drag ? "cursor-grabbing" : ""}`}
+          style={{ minWidth: MIN_RENDER_PX, touchAction: canMove ? "none" : undefined }}
+          role="group"
+          aria-label={selectable ? "Seating plan. Choose an open seat." : "Seating plan"}
+          onPointerDown={(e) => {
+            if (canEditLayout && !(e.target as Element).closest("[data-table-id]")) setSelectedTableId(null);
+          }}
+        >
+          <defs>
+            <pattern id={paperId} width={GRID} height={GRID} patternUnits="userSpaceOnUse">
+              <path
+                d={`M ${GRID} 0 L 0 0 0 ${GRID}`}
+                fill="none"
+                strokeWidth={1}
+                className="stroke-slate-400/25 dark:stroke-slate-600/30"
+              />
+            </pattern>
+          </defs>
+          <rect width={PLAN_W} height={PLAN_H} fill={`url(#${paperId})`} />
+
+          {/* Stage */}
+          <rect
+            x={PLAN_W / 2 - 90}
+            y={(FLOOR_TOP - 26) / 2}
+            width={180}
+            height={26}
+            rx={2}
+            className="fill-[var(--brand-navy)] dark:fill-slate-700"
+          />
+          <text
+            x={PLAN_W / 2}
+            y={FLOOR_TOP / 2 + 4}
+            textAnchor="middle"
+            className="fill-white text-[10px] font-semibold tracking-[0.3em]"
+          >
+            STAGE
+          </text>
+
+          {items.map(({ t, geo, x, y }) => {
+            const isDragging = drag?.tableId === t.id;
+            const isSelected = canEditLayout && selectedTableId === t.id;
+            return (
+              <g
+                key={t.id}
+                data-table-id={t.id}
+                transform={`translate(${x} ${y})`}
+                className={`group/table ${canMove ? (isDragging ? "cursor-grabbing" : "cursor-grab") : ""}`}
+                style={{ opacity: isDragging ? 0.92 : 1 }}
+                onPointerDown={(e) => handlePointerDown(e, t.id, x, y)}
+              >
+                {/* Invisible hit area so the whole footprint is draggable. */}
+                {canEditLayout && (
+                  <rect x={-geo.w / 2} y={-geo.h / 2} width={geo.w} height={geo.h} fill="transparent" />
+                )}
+                {renderTable(t, geo, isSelected, isDragging && !(drag?.valid ?? true))}
+                {renderSeats(t, geo)}
+              </g>
+            );
+          })}
+
+          {tip && (
+            <g className="pointer-events-none" aria-hidden>
+              <rect
+                x={tip.x - tip.width / 2}
+                y={tip.y - 20}
+                width={tip.width}
+                height={20}
+                rx={2}
+                className="fill-[var(--brand-navy)] dark:fill-slate-200"
+              />
+              <text
+                x={tip.x}
+                y={tip.y - 6.5}
+                textAnchor="middle"
+                className={`text-[11px] ${tip.open ? "italic" : "font-medium"} fill-white dark:fill-[var(--brand-navy)]`}
+              >
+                {tip.text}
+              </text>
+            </g>
+          )}
+        </svg>
+        <p className="sr-only" aria-live="polite">
+          {tip?.text ?? ""}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="flex items-center gap-1.5">
+            <span className="size-3 rounded-full bg-[var(--brand-navy)] dark:bg-slate-300" />
+            Taken
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-3 rounded-full border border-dashed border-slate-400 bg-white dark:bg-slate-900" />
+            Open
+          </span>
+          {(selectable || currentInviteId) && (
+            <span className="flex items-center gap-1.5">
+              <span className="size-3 rounded-full bg-[var(--brand-amber)]" />
+              {selectable ? "Your pick" : "Your seat"}
+            </span>
+          )}
+        </div>
+        {drag && !drag.valid ? (
+          <p className="font-medium text-red-600">Too close to another table</p>
+        ) : selectable ? (
+          <p>Tap an open seat to choose it.</p>
+        ) : canMove ? (
+          <p>Drag tables to arrange · Esc to deselect · ⌘/Ctrl+D duplicates</p>
+        ) : null}
       </div>
     </div>
   );

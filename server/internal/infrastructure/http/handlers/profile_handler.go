@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/dto"
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/usecases"
@@ -105,4 +106,24 @@ func mapAccountError(w http.ResponseWriter, err error) {
 	default:
 		respondWithError(w, http.StatusBadRequest, err.Error())
 	}
+}
+
+// SearchUsers: GET /users/search?q=&limit=&offset= — partial match on email or name.
+func (h *ProfileHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok || userID == "" {
+		respondWithError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if rs := []rune(q); len(rs) > 100 {
+		q = string(rs[:100])
+	}
+	limit, offset := parseLimitOffset(r)
+	resp, err := h.profileUseCase.SearchUsers(r.Context(), userID, q, limit, offset)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "could not search users")
+		return
+	}
+	respondWithJSON(w, http.StatusOK, resp)
 }

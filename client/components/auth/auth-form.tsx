@@ -14,7 +14,7 @@ type Mode = "signin" | "signup";
 const MIN_PASSWORD = 8;
 
 const inputClass =
-  "block h-12 w-full rounded-md border border-slate-300 bg-white px-4 text-[15px] text-slate-900 placeholder:text-slate-400 transition-[border-color,box-shadow] focus:border-[var(--brand-navy)] focus:outline-none focus:ring-[3px] focus:ring-[var(--brand-amber)]/20 aria-[invalid=true]:border-red-500";
+  "block h-12 w-full rounded-md border border-slate-300 bg-white px-4 text-[15px] text-slate-900 placeholder:text-slate-400 transition-[border-color,box-shadow] focus:border-[var(--brand-navy)] focus:outline-none focus:ring-[3px] focus:ring-ring/20 aria-[invalid=true]:border-red-500";
 
 function Field({
   label,
@@ -249,7 +249,7 @@ export function AuthForm() {
         <button
           type="submit"
           disabled={isLoading}
-          className="group mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-primary text-[15px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--brand-amber)]/30 disabled:opacity-70"
+          className="group mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-md bg-primary text-[15px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:opacity-70"
         >
           {isLoading ? (
             <>

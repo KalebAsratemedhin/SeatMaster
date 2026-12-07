@@ -8,7 +8,7 @@ import { logout } from "@/lib/slices/authSlice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { SettingsSection } from "@/components/settings/settings-section";
 import { getErrorMessage } from "@/lib/api/errors";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -40,14 +40,12 @@ export function DeleteAccountSection() {
   };
 
   return (
-    <Card id="delete" className="border-destructive/30">
-      <CardHeader>
-        <h2 className="text-lg font-semibold text-destructive">Delete account</h2>
-        <p className="text-sm text-muted-foreground">
-          Permanently delete your account and associated data. This cannot be undone.
-        </p>
-      </CardHeader>
-      <CardContent>
+    <SettingsSection
+      id="delete"
+      title="Delete account"
+      tone="danger"
+      description="Permanently removes your account, your replies and your data. Events you host must be deleted first. This can't be undone."
+    >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="delete_password">Password</Label>
@@ -74,7 +72,7 @@ export function DeleteAccountSection() {
               className="rounded-lg"
             />
           </div>
-          <Button type="submit" variant="destructive" disabled={isLoading}>
+          <Button type="submit" variant="destructive" disabled={isLoading} className="rounded-xl">
             {isLoading ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
@@ -85,7 +83,6 @@ export function DeleteAccountSection() {
             )}
           </Button>
         </form>
-      </CardContent>
-    </Card>
+    </SettingsSection>
   );
 }

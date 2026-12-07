@@ -126,7 +126,7 @@ export function InviteGuestsDialog({
         <DialogHeader>
           <DialogTitle>Invite guests</DialogTitle>
           <DialogDescription>
-            Paste emails, import a spreadsheet, or pick people you&apos;ve invited before. Invitations go out in the background.
+            Paste emails, import a spreadsheet, or search past guests and SeatMaster users. Invitations go out in the background.
           </DialogDescription>
         </DialogHeader>
 
