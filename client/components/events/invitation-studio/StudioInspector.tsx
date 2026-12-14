@@ -39,9 +39,10 @@ import {
   Type,
   Ungroup,
   X,
+  Crop,
 } from "lucide-react";
 import type { LayerItem } from "@/lib/fabricInvitationActions";
-import { isObjectLocked } from "@/lib/fabricInvitationActions";
+import { isImageCropped, isObjectLocked } from "@/lib/fabricInvitationActions";
 import { FontPicker, SliderField, SwatchRow, hexOr } from "./studioControls";
 import { CARD_SIZES, cardSizeLabel, eventFieldLabel, isTextObject, linkedField } from "./studioText";
 import { BrushControls, GradientPairButtons } from "./studioUi";
@@ -79,9 +80,7 @@ export type StudioInspectorProps = {
   onShadowToggle: (enabled: boolean) => void;
   onStrokeDash: (style: "solid" | "dashed" | "dotted" | "long") => void;
   onImageFilter: (filter: "none" | "grayscale" | "sepia" | "brightness" | "contrast") => void;
-  cropInset: number;
-  setCropInset: (v: number) => void;
-  onApplyCrop: () => void;
+  onOpenCrop: () => void;
   onClearCrop: () => void;
   tool: Tool;
   brushColor: string;
@@ -374,9 +373,7 @@ function SelectionPanel(props: StudioInspectorProps & { selected: FabricObject }
     onShadowToggle,
     onStrokeDash,
     onImageFilter,
-    cropInset,
-    setCropInset,
-    onApplyCrop,
+    onOpenCrop,
     onClearCrop,
   } = props;
   const { patch, commit } = actions;
@@ -384,6 +381,8 @@ function SelectionPanel(props: StudioInspectorProps & { selected: FabricObject }
   const text = isTextObject(selected);
   const multi = selected.type === "activeselection" || selected.type === "activeSelection";
   const image = selected.type === "image";
+  // The old crop was a clip shape; count it so "Remove crop" can clear it too.
+  const cropped = image && (isImageCropped(selected) || Boolean(selected.clipPath && !selected.clipPath.absolutePositioned));
   const shape = !text && !image && !multi && selected.type !== "group";
   const locked = isObjectLocked(selected);
   const field = text ? linkedField(selected) : null;
@@ -591,24 +590,18 @@ function SelectionPanel(props: StudioInspectorProps & { selected: FabricObject }
               <option value="contrast">More contrast</option>
             </select>
           </Field>
-          <SliderField
-            label="Crop edges"
-            value={cropInset}
-            min={0.05}
-            max={0.4}
-            step={0.01}
-            display={`${Math.round(cropInset * 100)}%`}
-            onChange={setCropInset}
-            onCommit={() => undefined}
-          />
           <div className="flex gap-1.5">
-            <button type="button" onClick={onApplyCrop} className="h-9 flex-1 rounded-[10px] border border-slate-200 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
-              Apply crop
+            <button type="button" onClick={onOpenCrop} className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-slate-200 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
+              <Crop className="size-4" />
+              Crop…
             </button>
-            <button type="button" onClick={onClearCrop} className="h-9 flex-1 rounded-[10px] border border-slate-200 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
-              Remove crop
-            </button>
+            {cropped && (
+              <button type="button" onClick={onClearCrop} className="h-9 flex-1 rounded-[10px] border border-slate-200 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
+                Remove crop
+              </button>
+            )}
           </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">Tip: double-click a photo on the card to crop it.</p>
         </Group>
       )}
 

@@ -126,7 +126,7 @@ export function InvitationOpener() {
         >
           <div className="max-w-[30rem]">
             <p className="flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-              <span className="h-px w-10 bg-[var(--brand-amber)]" aria-hidden />
+              {/* <span className="h-px w-10 bg-[var(--brand-amber)]" aria-hidden /> */}
               Event planning, by invitation
             </p>
             <h2 className="mt-6 font-display text-5xl font-medium leading-[1.05] tracking-tight text-[var(--brand-navy)] dark:text-white xl:text-6xl">

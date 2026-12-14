@@ -16,7 +16,7 @@ export function HeroSection() {
     >
       <div className="flex flex-col gap-6">
         <p className="flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-          <span className="h-px w-10 bg-[var(--brand-amber)]" aria-hidden />
+          {/* <span className="h-px w-10 bg-[var(--brand-amber)]" aria-hidden /> */}
           Invitations, replies, seating, the door
         </p>
         <h1 className="font-display text-5xl font-medium leading-[1.02] tracking-tight text-[var(--brand-navy)] dark:text-white sm:text-6xl">

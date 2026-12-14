@@ -23,6 +23,8 @@ export function useStudioKeyboard(ready: boolean, actions: StudioKeyboardActions
       if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) {
         return;
       }
+      // Keys pressed in a dialog (the crop window, confirmations) belong to it, not the canvas.
+      if ((e.target as HTMLElement)?.closest?.('[role="dialog"], [role="alertdialog"]')) return;
       const meta = e.metaKey || e.ctrlKey;
       if (meta && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();

@@ -35,4 +35,6 @@ export type SelectionActions = {
   sendBackward: () => void;
   group: () => void;
   ungroup: () => void;
+  /** Open the crop window for the selected photo. */
+  crop: () => void;
 };

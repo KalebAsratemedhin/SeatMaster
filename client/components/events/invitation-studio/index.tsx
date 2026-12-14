@@ -21,7 +21,7 @@ import {
 import { DEFAULT_SCENE, isDefaultScene, parseScene, type CardScene } from "@/lib/invitationScene";
 import {
   alignObjects,
-  applyImageCrop,
+  applyImageCropRect,
   applyImageFilter,
   applyObjectGradientFill,
   applyPatternFill,
@@ -34,7 +34,10 @@ import {
   createStickerObject,
   distributeObjects,
   flipObject,
+  getImageCrop,
+  getImageSourceSize,
   getLayerItems,
+  isCardPhoto,
   isObjectLocked,
   loadFullBleedCardImage,
   loadImageFromUrl,
@@ -51,6 +54,7 @@ import {
   cloneObjectJson,
   applyFrame,
   findFrameObject,
+  type ImageCropRect,
 } from "@/lib/fabricInvitationActions";
 import { FRAME_NAME_PREFIX, FRAME_VIEWBOX, findFrame } from "@/lib/invitationCardFrames";
 import type { PatternItem } from "@/lib/invitationCardPatterns";
@@ -86,6 +90,7 @@ const clampZoom = (z: number) => Math.min(2, Math.max(0.1, +z.toFixed(2)));
 import { toast } from "sonner";
 import { SelectionToolbar, SizePicker, ZoomBar } from "./StudioCanvasBars";
 import { StudioHeader } from "./StudioHeader";
+import { ImageCropDialog } from "./ImageCropDialog";
 import { StudioInspector } from "./StudioInspector";
 import { StudioLibraryPanel, StudioLibraryRail } from "./StudioLibrary";
 import { StudioStage } from "./StudioStage";
@@ -182,7 +187,14 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
   const [bgGradTo, setBgGradTo] = useState("#fce7f3");
   const [fillGradFrom, setFillGradFrom] = useState("#fbcfe8");
   const [fillGradTo, setFillGradTo] = useState("#fda4af");
-  const [cropInset, setCropInset] = useState(0.15);
+  /** The photo being cropped, with what the crop window needs, read when it opened. */
+  const [cropping, setCropping] = useState<{
+    target: FabricObject;
+    src: string;
+    sourceSize: { width: number; height: number };
+    crop: ImageCropRect;
+    lockedAspect: number | null;
+  } | null>(null);
   const [layersTick, setLayersTick] = useState(0);
   const [pendingTemplateId, setPendingTemplateId] = useState<VirtualTemplateId | null>(null);
 
@@ -983,6 +995,51 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
     deleteSelected,
   });
 
+  const openCrop = useCallback(
+    (obj?: FabricObject | null) => {
+      const target = obj ?? fabricRef.current?.getActiveObject() ?? null;
+      if (!target || target.type !== "image") return;
+      const src = target.getSrc?.() ?? target._originalElement?.src ?? target._element?.src;
+      if (!src) {
+        toast.error("Couldn’t open this photo for cropping.");
+        return;
+      }
+      setCropping({
+        target,
+        src,
+        sourceSize: getImageSourceSize(target),
+        crop: getImageCrop(target),
+        lockedAspect: isCardPhoto(target) ? boardSize.width / boardSize.height : null,
+      });
+    },
+    [boardSize.width, boardSize.height]
+  );
+
+  const applyCrop = useCallback(
+    (target: FabricObject, crop: ImageCropRect | null) => {
+      const canvas = fabricRef.current;
+      // The photo may have been deleted (or the design replaced) while the window was open.
+      if (!canvas || !canvas.getObjects().includes(target)) return;
+      if (crop) applyImageCropRect(target, crop, boardSize);
+      else clearImageCrop(target, boardSize);
+      refreshSelection(target, { commit: true });
+    },
+    [boardSize, refreshSelection]
+  );
+
+  // Double-click a photo to crop it, like most photo editors.
+  useEffect(() => {
+    const canvas = fabricRef.current;
+    if (!ready || !canvas) return;
+    const onDblClick = (e: { target?: FabricObject }) => {
+      if (e.target?.type === "image") openCrop(e.target);
+    };
+    canvas.on("mouse:dblclick", onDblClick);
+    return () => {
+      canvas.off("mouse:dblclick", onDblClick);
+    };
+  }, [ready, openCrop]);
+
   const selectionActions = useMemo<SelectionActions>(
     () => ({
       patch: patchActive,
@@ -1005,8 +1062,10 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
       sendBackward,
       group: groupSelected,
       ungroup: ungroupSelected,
+      crop: () => openCrop(),
     }),
     [
+      openCrop,
       bringForward,
       bringFront,
       deleteSelected,
@@ -1266,16 +1325,9 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
             if (!selectedObj) return;
             void applyImageFilter(selectedObj, filter).then(() => refreshSelection(selectedObj, { commit: true }));
           }}
-          cropInset={cropInset}
-          setCropInset={setCropInset}
-          onApplyCrop={() => {
-            if (!selectedObj) return;
-            void applyImageCrop(selectedObj, cropInset).then(() => refreshSelection(selectedObj, { commit: true }));
-          }}
+          onOpenCrop={() => openCrop(selectedObj)}
           onClearCrop={() => {
-            if (!selectedObj) return;
-            clearImageCrop(selectedObj);
-            refreshSelection(selectedObj, { commit: true });
+            if (selectedObj) applyCrop(selectedObj, null);
           }}
           tool={tool}
           brushColor={brushColor}
@@ -1284,6 +1336,20 @@ export function InvitationCardWorkspace({ eventId }: { eventId: string }) {
           setBrushWidth={setBrushWidth}
         />
       </div>
+
+      <ImageCropDialog
+        open={cropping != null}
+        onOpenChange={(open) => {
+          if (!open) setCropping(null);
+        }}
+        src={cropping?.src ?? ""}
+        sourceSize={cropping?.sourceSize ?? { width: 1, height: 1 }}
+        initialCrop={cropping?.crop ?? { x: 0, y: 0, width: 1, height: 1 }}
+        lockedAspect={cropping?.lockedAspect}
+        onApply={(crop) => {
+          if (cropping) applyCrop(cropping.target, crop);
+        }}
+      />
 
       <AlertDialog
         open={pendingTemplateId != null}

@@ -22,6 +22,7 @@ import {
   Trash2,
   Undo2,
   Ungroup,
+  Crop,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -258,6 +259,16 @@ export function SelectionToolbar({
         <>
           <ColorButton label="Fill" value={hexOr(selected.fill, "#e2e8f0")} palette={palette} onChange={(c) => patch({ fill: c })} onCommit={commit} />
           <ColorButton label="Outline" ring value={hexOr(selected.stroke, "#94a3b8")} palette={palette} onChange={(c) => patch({ stroke: c })} onCommit={commit} />
+          <ToolbarDivider />
+        </>
+      )}
+
+      {selected.type === "image" && (
+        <>
+          <button type="button" onClick={actions.crop} className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
+            <Crop className="size-4" />
+            Crop
+          </button>
           <ToolbarDivider />
         </>
       )}

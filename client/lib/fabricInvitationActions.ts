@@ -646,25 +646,99 @@ export function sendToBack(canvas: any, obj: any) {
   canvas.requestRenderAll();
 }
 
-/** Crop image with a centered rect clipPath. insetRatio 0.05–0.4 of each side. */
-export async function applyImageCrop(img: any, insetRatio = 0.15) {
-  const { Rect } = await import("fabric");
-  const w = img.width || 100;
-  const h = img.height || 100;
-  const clip = new Rect({
-    width: Math.max(8, w * (1 - insetRatio * 2)),
-    height: Math.max(8, h * (1 - insetRatio * 2)),
-    originX: "center",
-    originY: "center",
-    absolutePositioned: false,
-  });
-  img.set("clipPath", clip);
-  img.setCoords();
+/** A crop in the image's own pixels (before scaling on the card). */
+export type ImageCropRect = { x: number; y: number; width: number; height: number };
+
+/** Full pixel size of the photo, ignoring any crop. */
+export function getImageSourceSize(img: any): { width: number; height: number } {
+  const size = img?.getOriginalSize?.() ?? {};
+  return {
+    width: Math.max(1, Math.round(size.width || img?.width || 1)),
+    height: Math.max(1, Math.round(size.height || img?.height || 1)),
+  };
 }
 
-export function clearImageCrop(img: any) {
-  img.set("clipPath", undefined);
+/** The part of the photo currently shown, in source pixels. */
+export function getImageCrop(img: any): ImageCropRect {
+  const src = getImageSourceSize(img);
+  const x = clampNumber(img?.cropX || 0, 0, src.width - 1);
+  const y = clampNumber(img?.cropY || 0, 0, src.height - 1);
+  return {
+    x,
+    y,
+    width: clampNumber(img?.width || src.width, 1, src.width - x),
+    height: clampNumber(img?.height || src.height, 1, src.height - y),
+  };
+}
+
+export function isImageCropped(img: any): boolean {
+  const src = getImageSourceSize(img);
+  const c = getImageCrop(img);
+  return c.x > 0.5 || c.y > 0.5 || Math.abs(c.width - src.width) > 0.5 || Math.abs(c.height - src.height) > 0.5;
+}
+
+/** Full-bleed card photo: cropping picks which part of the photo fills the card. */
+export function isCardPhoto(obj: any): boolean {
+  return typeof obj?.name === "string" && obj.name.startsWith("card-photo:");
+}
+
+function clampNumber(v: number, min: number, max: number) {
+  return Math.min(Math.max(v, min), Math.max(min, max));
+}
+
+/**
+ * Crop without touching the photo's pixels (Fabric's cropX/cropY/width/height),
+ * so it can be reopened and changed later. The kept part stays exactly where it
+ * was on the card; a full-bleed card photo is rescaled to cover the card again.
+ */
+export function applyImageCropRect(
+  img: any,
+  crop: ImageCropRect,
+  board?: { width: number; height: number }
+) {
+  const src = getImageSourceSize(img);
+  const x = clampNumber(crop.x, 0, src.width - 1);
+  const y = clampNumber(crop.y, 0, src.height - 1);
+  const next = {
+    x,
+    y,
+    width: clampNumber(crop.width, 1, src.width - x),
+    height: clampNumber(crop.height, 1, src.height - y),
+  };
+  const prev = getImageCrop(img);
+
+  // Move the object's center by how far the crop's center moved, in card space.
+  const dxSrc = next.x + next.width / 2 - (prev.x + prev.width / 2);
+  const dySrc = next.y + next.height / 2 - (prev.y + prev.height / 2);
+  const sx = (img.scaleX || 1) * (img.flipX ? -1 : 1);
+  const sy = (img.scaleY || 1) * (img.flipY ? -1 : 1);
+  const rad = ((img.angle || 0) * Math.PI) / 180;
+  const lx = dxSrc * sx;
+  const ly = dySrc * sy;
+  const center = img.getCenterPoint();
+  const nextCenter = {
+    x: center.x + lx * Math.cos(rad) - ly * Math.sin(rad),
+    y: center.y + lx * Math.sin(rad) + ly * Math.cos(rad),
+  };
+
+  // The old crop was a clipPath rect; the new one replaces it.
+  if (img.clipPath && !img.clipPath.absolutePositioned) img.set("clipPath", undefined);
+  img.set({ cropX: next.x, cropY: next.y, width: next.width, height: next.height });
+
+  if (board && isCardPhoto(img)) {
+    const scale = Math.max(board.width / next.width, board.height / next.height);
+    img.set({ scaleX: scale, scaleY: scale });
+    img.setPositionByOrigin({ x: board.width / 2, y: board.height / 2 }, "center", "center");
+  } else {
+    img.setPositionByOrigin(nextCenter, "center", "center");
+  }
   img.setCoords();
+  img.dirty = true;
+}
+
+export function clearImageCrop(img: any, board?: { width: number; height: number }) {
+  const src = getImageSourceSize(img);
+  applyImageCropRect(img, { x: 0, y: 0, width: src.width, height: src.height }, board);
 }
 
 /** Place a mid-size image from a permanent URL (never blob: — those break after save). */
@@ -737,6 +811,8 @@ export async function persistEphemeralFabricImages(
     const src = obj.getSrc?.() ?? obj.src ?? obj._element?.src;
     if (!isEphemeralImageSrc(src)) continue;
     try {
+      // setSrc resets the size to the new image's, which would drop a crop.
+      const keep = { width: obj.width, height: obj.height, cropX: obj.cropX, cropY: obj.cropY };
       const res = await fetch(src);
       const blob = await res.blob();
       const ext =
@@ -747,6 +823,7 @@ export async function persistEphemeralFabricImages(
       } else {
         obj.set({ src: permanent });
       }
+      obj.set(keep);
       obj.setCoords?.();
       fixed += 1;
     } catch (err) {
