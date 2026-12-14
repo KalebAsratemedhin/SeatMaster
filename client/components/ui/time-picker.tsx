@@ -18,8 +18,9 @@ import {
 import { cn } from "@/lib/utils";
 
 const HOURS_12 = Array.from({ length: 12 }, (_, i) => String(i + 1));
-const MINUTES = Array.from({ length: 60 }, (_, i) =>
-  i.toString().padStart(2, "0")
+/** 5-minute steps keep the list short; an off-step saved value is still listed. */
+const MINUTE_STEPS = Array.from({ length: 12 }, (_, i) =>
+  (i * 5).toString().padStart(2, "0")
 );
 const PERIODS = ["AM", "PM"] as const;
 
@@ -27,10 +28,12 @@ const PERIODS = ["AM", "PM"] as const;
 function parseTime(
   value: string
 ): { hour12: string; minute: string; period: "AM" | "PM" } {
-  const part = value.slice(0, 5);
-  const [h, m] = part.split(":");
-  const h24 = parseInt(h ?? "9", 10);
-  const minute = (m ?? "00").padStart(2, "0");
+  const [h, m] = value.slice(0, 5).split(":");
+  // Empty value: start the selects at 9:00 AM instead of "NaN".
+  const parsedH = parseInt(h ?? "", 10);
+  const h24 = Number.isNaN(parsedH) ? 9 : parsedH;
+  const parsedM = parseInt(m ?? "", 10);
+  const minute = (Number.isNaN(parsedM) ? 0 : parsedM).toString().padStart(2, "0");
   if (h24 === 0)
     return { hour12: "12", minute, period: "AM" };
   if (h24 === 12)
@@ -65,15 +68,20 @@ export function TimePicker({
   placeholder = "Pick a time",
   className,
   disabled,
+  id,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  id?: string;
 }) {
   const [open, setOpen] = React.useState(false);
   const { hour12, minute, period } = parseTime(value);
+  const minutes = MINUTE_STEPS.includes(minute)
+    ? MINUTE_STEPS
+    : [...MINUTE_STEPS, minute].sort();
 
   const commit = (h: string, m: string, p: "AM" | "PM") => {
     onChange(`${to24h(h, p)}:${m}:00`);
@@ -90,29 +98,31 @@ export function TimePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          id={id}
+          type="button"
           variant="outline"
           disabled={disabled}
           className={cn(
-            "w-full justify-start text-left font-normal h-10 rounded-xl border-slate-200 dark:border-slate-600 shadow-sm pr-10",
+            "w-full justify-start gap-2 text-left font-normal h-10 rounded-xl border-slate-200 dark:border-slate-600 shadow-sm",
             !value && "text-muted-foreground",
             className
           )}
         >
-          <ClockIcon className="mr-2 size-4" />
-          {display}
+          <ClockIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{display}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-3" align="start">
         <div className="flex gap-2">
           <div className="space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
+            <span className="block text-xs font-medium text-muted-foreground">
               Hour
             </span>
             <Select value={hour12} onValueChange={handleHourChange}>
-              <SelectTrigger className="w-16">
+              <SelectTrigger className="h-9 w-[4.5rem]">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-h-60">
                 {HOURS_12.map((h) => (
                   <SelectItem key={h} value={h}>
                     {h}
@@ -122,15 +132,15 @@ export function TimePicker({
             </Select>
           </div>
           <div className="space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
+            <span className="block text-xs font-medium text-muted-foreground">
               Minute
             </span>
             <Select value={minute} onValueChange={handleMinuteChange}>
-              <SelectTrigger className="w-16">
+              <SelectTrigger className="h-9 w-[4.5rem]">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
-                {MINUTES.map((m) => (
+              <SelectContent className="max-h-60">
+                {minutes.map((m) => (
                   <SelectItem key={m} value={m}>
                     {m}
                   </SelectItem>
@@ -139,21 +149,22 @@ export function TimePicker({
             </Select>
           </div>
           <div className="space-y-1.5">
-            <span className="text-xs font-medium text-muted-foreground">
+            <span className="block text-xs font-medium text-muted-foreground">
               AM / PM
             </span>
             <div
               role="group"
               aria-label="AM or PM"
-              className="flex rounded-md border border-input bg-muted/30 p-0.5"
+              className="flex h-9 rounded-md border border-input bg-muted/30 p-0.5"
             >
               {PERIODS.map((p) => (
                 <button
                   key={p}
                   type="button"
+                  aria-pressed={period === p}
                   onClick={() => handlePeriodChange(p)}
                   className={cn(
-                    "flex-1 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors",
+                    "flex-1 rounded-sm px-3 text-sm font-medium transition-colors",
                     period === p
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -165,7 +176,7 @@ export function TimePicker({
             </div>
           </div>
         </div>
-        <div className="mt-2 flex justify-end">
+        <div className="mt-3 flex justify-end border-t pt-3">
           <Button
             type="button"
             size="sm"

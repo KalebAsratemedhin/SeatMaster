@@ -10,18 +10,19 @@ import (
 )
 
 type Router struct {
-	authHandler            *handlers.AuthHandler
-	eventHandler           *handlers.EventHandler
-	uploadHandler          *handlers.UploadHandler
-	profileHandler         *handlers.ProfileHandler
-	commentHandler         *handlers.CommentHandler
-	chatHandler            *handlers.ChatHandler
-	chatWSHandler          *handlers.ChatWSHandler
-	eventLiveWSHandler     *handlers.EventLiveWSHandler
-	healthHandler          *handlers.HealthHandler
-	dashboardHandler       *handlers.DashboardHandler
-	invitationCardHandler  *handlers.InvitationCardHandler
-	authMiddleware         *middleware.AuthMiddleware
+	authHandler           *handlers.AuthHandler
+	eventHandler          *handlers.EventHandler
+	uploadHandler         *handlers.UploadHandler
+	profileHandler        *handlers.ProfileHandler
+	commentHandler        *handlers.CommentHandler
+	chatHandler           *handlers.ChatHandler
+	chatWSHandler         *handlers.ChatWSHandler
+	eventLiveWSHandler    *handlers.EventLiveWSHandler
+	userLiveWSHandler     *handlers.UserLiveWSHandler
+	healthHandler         *handlers.HealthHandler
+	dashboardHandler      *handlers.DashboardHandler
+	invitationCardHandler *handlers.InvitationCardHandler
+	authMiddleware        *middleware.AuthMiddleware
 }
 
 func NewRouter(
@@ -33,6 +34,7 @@ func NewRouter(
 	chatHandler *handlers.ChatHandler,
 	chatWSHandler *handlers.ChatWSHandler,
 	eventLiveWSHandler *handlers.EventLiveWSHandler,
+	userLiveWSHandler *handlers.UserLiveWSHandler,
 	healthHandler *handlers.HealthHandler,
 	dashboardHandler *handlers.DashboardHandler,
 	invitationCardHandler *handlers.InvitationCardHandler,
@@ -47,6 +49,7 @@ func NewRouter(
 		chatHandler:           chatHandler,
 		chatWSHandler:         chatWSHandler,
 		eventLiveWSHandler:    eventLiveWSHandler,
+		userLiveWSHandler:     userLiveWSHandler,
 		healthHandler:         healthHandler,
 		dashboardHandler:      dashboardHandler,
 		invitationCardHandler: invitationCardHandler,
@@ -122,6 +125,8 @@ func (r *Router) SetupRoutes(uploadDir string) *mux.Router {
 	api.HandleFunc("/ws/chat/threads/{threadId}", r.chatWSHandler.Upgrade).Methods("GET")
 	// WebSocket: live seating (everyone with access) and guest stats (owner) for one event
 	api.HandleFunc("/ws/events/{id}", r.eventLiveWSHandler.Upgrade).Methods("GET")
+	// WebSocket: signals for the signed-in user (invitations list)
+	api.HandleFunc("/ws/me", r.userLiveWSHandler.Upgrade).Methods("GET")
 
 	return router
 }

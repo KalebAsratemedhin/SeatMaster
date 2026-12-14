@@ -77,6 +77,6 @@ func (r *eventChatMessageRepositoryImpl) ListByThreadID(ctx context.Context, thr
 	}
 	var list []*entities.EventChatMessage
 	err := r.db.WithContext(ctx).Where("thread_id = ?", threadID).
-		Order("created_at ASC").Limit(limit).Offset(offset).Find(&list).Error
+		Order("created_at ASC, id ASC").Limit(limit).Offset(offset).Find(&list).Error
 	return list, total, err
 }

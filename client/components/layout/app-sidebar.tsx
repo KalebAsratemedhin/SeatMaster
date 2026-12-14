@@ -2,11 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSelector } from "react-redux";
-import { useGetMyInvitationsQuery } from "@/lib/api/eventsApi";
-import type { RootState } from "@/lib/store";
 import { Logo } from "@/components/ui/logo";
 import { APP_NAV, isNavActive } from "@/components/layout/app-nav";
+import type { InvitationAlerts } from "@/lib/hooks/useInvitationAlerts";
 import { PanelLeftClose, PanelLeftOpen, Plus, X } from "lucide-react";
 
 type AppSidebarProps = {
@@ -15,24 +13,23 @@ type AppSidebarProps = {
   /** "rail": fixed desktop column. "drawer": mobile slide-over. */
   variant?: "rail" | "drawer";
   onClose?: () => void;
+  /** From useInvitationAlerts in the app shell. */
+  invitationAlerts?: InvitationAlerts;
 };
-
-/** Invitations the user still has to answer (shares the Invitations page's cached request). */
-function useAwaitingReplies() {
-  const token = useSelector((s: RootState) => s.auth.token);
-  const { data } = useGetMyInvitationsQuery({ limit: 100, offset: 0 }, { skip: !token });
-  const today = new Date().toISOString().slice(0, 10);
-  return (data?.items ?? []).filter(
-    (i) => i.invite.status === "pending" && (!i.event.event_date || i.event.event_date >= today)
-  ).length;
-}
 
 /**
  * Navy app sidebar: flat, quiet, with the display-font wordmark.
  */
-export function AppSidebar({ collapsed = false, onToggleCollapsed, variant = "rail", onClose }: AppSidebarProps) {
+export function AppSidebar({
+  collapsed = false,
+  onToggleCollapsed,
+  variant = "rail",
+  onClose,
+  invitationAlerts,
+}: AppSidebarProps) {
   const pathname = usePathname() ?? "";
-  const awaiting = useAwaitingReplies();
+  const awaiting = invitationAlerts?.awaiting ?? 0;
+  const unseen = invitationAlerts?.unseen ?? 0;
   const drawer = variant === "drawer";
   const narrow = collapsed && !drawer;
 
@@ -85,7 +82,9 @@ export function AppSidebar({ collapsed = false, onToggleCollapsed, variant = "ra
           {APP_NAV.map((item) => {
             const active = isNavActive(item, pathname);
             const Icon = item.icon;
-            const badge = item.href === "/invitations" && awaiting > 0 ? awaiting : null;
+            const isInvitations = item.href === "/invitations";
+            const badge = isInvitations && awaiting > 0 ? awaiting : null;
+            const showNewDot = isInvitations && unseen > 0;
             return (
               <li key={item.href}>
                 <Link
@@ -96,9 +95,23 @@ export function AppSidebar({ collapsed = false, onToggleCollapsed, variant = "ra
                     narrow ? "justify-center" : "px-3"
                   } ${active ? "bg-white/10 font-medium text-white" : "text-white/60 hover:bg-white/5 hover:text-white"}`}
                 >
-                  <Icon className="size-[18px] shrink-0" aria-hidden />
+                  <span className="relative shrink-0">
+                    <Icon className="size-[18px]" aria-hidden />
+                    {showNewDot && (
+                      <span
+                        className="absolute -right-1 -top-1 size-2 rounded-full bg-amber-400 ring-2 ring-[var(--brand-navy)]"
+                        aria-hidden
+                      />
+                    )}
+                  </span>
+                  {showNewDot && (
+                    <span className="sr-only">
+                      {unseen} new invitation{unseen === 1 ? "" : "s"}
+                    </span>
+                  )}
                   {!narrow && <span className="flex-1">{item.label}</span>}
                   {badge != null &&
+                    !showNewDot &&
                     (narrow ? (
                       <span className="absolute right-2 top-2 size-1.5 rounded-full bg-white/70" aria-label={`${badge} awaiting reply`} />
                     ) : (

@@ -3,18 +3,20 @@
 import { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { eventsApi } from "@/lib/api/eventsApi";
+import { commentsApi } from "@/lib/api/commentsApi";
+import { chatApi } from "@/lib/api/chatApi";
+import { openLiveSocket, wsBase } from "@/lib/hooks/liveSocket";
 
-const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
-const wsBase = apiBase.replace(/^http/, "ws");
-
-const MAX_BACKOFF_MS = 30_000;
+type Kind = "seating" | "guests" | "comments" | "chat";
+const KINDS: Kind[] = ["seating", "guests", "comments", "chat"];
 
 /**
- * Keeps an event's seating (and, for the host, its guest list and stats) live.
+ * Keeps an event's seating and comments (and, for the host, its guest list, stats and
+ * chat conversations) live.
  *
- * The server only sends "seating" / "guests" signals; we refetch through the normal
- * API so access rules stay in one place. After a reconnect we refetch both, in case
- * a signal was missed while offline. Works without a token for public events.
+ * The server only sends "something changed" signals; we refetch through the normal
+ * API so access rules stay in one place. After a reconnect we refetch everything, in
+ * case a signal was missed while offline. Works without a token for public events.
  */
 export function useEventLiveUpdates(eventId: string | null | undefined, token: string | null | undefined) {
   const dispatch = useDispatch();
@@ -22,64 +24,31 @@ export function useEventLiveUpdates(eventId: string | null | undefined, token: s
 
   useEffect(() => {
     if (!eventId) return;
-    let ws: WebSocket | null = null;
-    let retry: number | undefined;
-    let attempt = 0;
-    let stopped = false;
-    let hadConnection = false;
 
-    const refetch = (kinds: ("seating" | "guests")[]) => {
-      dispatch(
-        eventsApi.util.invalidateTags(
-          kinds.map((k) => ({ type: k === "seating" ? ("EventSeating" as const) : ("EventGuests" as const), id: eventId }))
-        )
-      );
-    };
-
-    const connect = () => {
-      const q = token ? `?token=${encodeURIComponent(token)}` : "";
-      ws = new WebSocket(`${wsBase}/api/v1/ws/events/${eventId}${q}`);
-      ws.onopen = () => {
-        attempt = 0;
-        setConnected(true);
-        if (hadConnection) refetch(["seating", "guests"]);
-        hadConnection = true;
-      };
-      ws.onmessage = (e) => {
-        try {
-          const msg = JSON.parse(e.data) as { type?: string };
-          if (msg.type === "seating" || msg.type === "guests") refetch([msg.type]);
-        } catch {
-          /* ignore malformed frames */
-        }
-      };
-      ws.onclose = () => {
-        setConnected(false);
-        if (stopped) return;
-        // Exponential backoff with jitter; resets once connected.
-        const delay = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt) * (0.75 + Math.random() * 0.5);
-        attempt++;
-        retry = window.setTimeout(connect, delay);
-      };
-    };
-
-    // Reconnect right away when the tab comes back, instead of waiting out a backoff.
-    const onVisible = () => {
-      if (document.visibilityState !== "visible" || stopped) return;
-      if (!ws || ws.readyState === WebSocket.CLOSED) {
-        window.clearTimeout(retry);
-        attempt = 0;
-        connect();
+    const refetch = (kinds: Kind[]) => {
+      for (const kind of kinds) {
+        if (kind === "seating") dispatch(eventsApi.util.invalidateTags([{ type: "EventSeating", id: eventId }]));
+        if (kind === "guests") dispatch(eventsApi.util.invalidateTags([{ type: "EventGuests", id: eventId }]));
+        if (kind === "comments") dispatch(commentsApi.util.invalidateTags([{ type: "EventComments", id: eventId }]));
+        if (kind === "chat") dispatch(chatApi.util.invalidateTags([{ type: "ChatThreads", id: eventId }]));
       }
     };
 
-    connect();
-    document.addEventListener("visibilitychange", onVisible);
+    const q = token ? `?token=${encodeURIComponent(token)}` : "";
+    const live = openLiveSocket({
+      url: `${wsBase}/api/v1/ws/events/${eventId}${q}`,
+      onStatus: setConnected,
+      onOpen: (reconnected) => {
+        if (reconnected) refetch(KINDS);
+      },
+      onMessage: (msg) => {
+        const type = (msg as { type?: string })?.type;
+        if (KINDS.includes(type as Kind)) refetch([type as Kind]);
+      },
+    });
+
     return () => {
-      stopped = true;
-      window.clearTimeout(retry);
-      document.removeEventListener("visibilitychange", onVisible);
-      ws?.close();
+      live.stop();
       setConnected(false);
     };
   }, [eventId, token, dispatch]);

@@ -9,14 +9,16 @@ import (
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/dto"
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/entities"
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/repositories"
+	"github.com/KalebAsratemedhin/seatmaster/internal/domain/services"
 )
 
 type ChatUseCase struct {
-	eventRepo  repositories.EventRepository
-	inviteRepo repositories.EventInviteRepository
-	threadRepo repositories.EventChatThreadRepository
+	eventRepo   repositories.EventRepository
+	inviteRepo  repositories.EventInviteRepository
+	threadRepo  repositories.EventChatThreadRepository
 	messageRepo repositories.EventChatMessageRepository
-	userRepo   repositories.UserRepository
+	userRepo    repositories.UserRepository
+	notifier    services.EventNotifier
 }
 
 func NewChatUseCase(
@@ -32,7 +34,16 @@ func NewChatUseCase(
 		threadRepo:  threadRepo,
 		messageRepo: messageRepo,
 		userRepo:    userRepo,
+		notifier:    services.NoopEventNotifier{},
 	}
+}
+
+// SetEventNotifier wires live updates (WebSocket hub) after construction.
+func (uc *ChatUseCase) SetEventNotifier(n services.EventNotifier) {
+	if n == nil {
+		n = services.NoopEventNotifier{}
+	}
+	uc.notifier = n
 }
 
 func (uc *ChatUseCase) canAccessEvent(ctx context.Context, eventID string, callerID string) (bool, error) {
@@ -92,6 +103,8 @@ func (uc *ChatUseCase) GetOrCreateThread(ctx context.Context, eventID string, ca
 		if err := uc.threadRepo.Create(ctx, thread); err != nil {
 			return nil, err
 		}
+		// The host's conversation list gains a guest.
+		uc.notifier.ChatThreadsChanged(eventID)
 	}
 	guestName := ""
 	if u, err := uc.userRepo.FindByID(ctx, thread.GuestID); err == nil {
@@ -170,7 +183,7 @@ func (uc *ChatUseCase) ListMessages(ctx context.Context, threadID string, caller
 			ThreadID:  m.ThreadID,
 			SenderID:  m.SenderID,
 			Body:      m.Body,
-			CreatedAt: m.CreatedAt.Format(time.RFC3339),
+			CreatedAt: m.CreatedAt.Format(time.RFC3339Nano),
 		}
 	}
 	return &dto.PaginatedChatMessagesResponse{Items: items, Total: total}, nil
@@ -192,7 +205,8 @@ func (uc *ChatUseCase) SendMessage(ctx context.Context, threadID string, senderI
 		ThreadID:  threadID,
 		SenderID:  senderID,
 		Body:      body,
-		CreatedAt: time.Now(),
+		// Postgres keeps microseconds; truncate so the live copy and a later fetch agree.
+		CreatedAt: time.Now().Truncate(time.Microsecond),
 	}
 	if err := uc.messageRepo.Create(ctx, m); err != nil {
 		return nil, err
@@ -202,6 +216,6 @@ func (uc *ChatUseCase) SendMessage(ctx context.Context, threadID string, senderI
 		ThreadID:  m.ThreadID,
 		SenderID:  m.SenderID,
 		Body:      m.Body,
-		CreatedAt: m.CreatedAt.Format(time.RFC3339),
+		CreatedAt: m.CreatedAt.Format(time.RFC3339Nano),
 	}, nil
 }

@@ -85,7 +85,7 @@ function EditEventForm({ event }: { event: EventResponse }) {
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setSubmitError(null);
-    const found = validateEventForm(form);
+    const found = validateEventForm(form, saved.event_date);
     setErrors(found);
     if (Object.keys(found).length) {
       document.getElementById(found.event_date && !found.name && !found.message ? "when" : "event")?.scrollIntoView({ behavior: "smooth", block: "start" });

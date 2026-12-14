@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSelector } from "react-redux";
 import {
@@ -10,6 +10,8 @@ import {
 } from "@/lib/api/chatApi";
 import { useGetMyInvitationsQuery } from "@/lib/api/eventsApi";
 import { useChatWebSocket } from "@/lib/hooks/useChatWebSocket";
+import { mergeChatMessages } from "@/lib/chatMessages";
+import { useChatAutoScroll } from "@/lib/hooks/useChatAutoScroll";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +19,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getInitialsFromName } from "@/lib/user-display";
 import { formatChatTimestamp } from "@/lib/formatChatTimestamp";
 import { Loader2, Send } from "lucide-react";
+import { toast } from "sonner";
 
 const CHAT_PAGE_SIZE = 100;
 
@@ -60,26 +63,27 @@ function ChatThread({
   );
 
   const { messages: wsMessages, connected, sendMessage } = useChatWebSocket(
+    eventId,
     threadId,
     token
   );
 
   const allMessages = useMemo(() => {
-    const seen = new Set(restMessages.map((m) => m.id));
-    const fromWs = wsMessages.filter((m) => !seen.has(m.id));
-    return [...restMessages, ...fromWs].sort((a, b) => {
-      const ta = Date.parse(a.created_at) || 0;
-      const tb = Date.parse(b.created_at) || 0;
-      if (ta !== tb) return ta - tb;
-      return a.id.localeCompare(b.id);
-    });
+    return mergeChatMessages<EventChatMessageResponse>(restMessages, wsMessages);
   }, [restMessages, wsMessages]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useChatAutoScroll(scrollRef, threadId, allMessages, user?.id);
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
-    sendMessage(chatInput.trim());
+    const text = chatInput.trim();
+    if (!text) return;
     setChatInput("");
+    // Falls back to REST when the socket is down; put the text back if both fail.
+    if (!(await sendMessage(text))) {
+      setChatInput(text);
+      toast.error("Message not sent. Check your connection and try again.");
+    }
   };
 
   return (
@@ -90,7 +94,7 @@ function ChatThread({
         </p>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
         <div className="flex flex-col gap-3">
           {allMessages.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">

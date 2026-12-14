@@ -61,20 +61,22 @@ func (h *EventLiveWSHandler) Upgrade(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		eventWritePump(conn, client)
+		liveWritePump(conn, client.Send)
 	}()
-	eventReadPump(conn)
+	liveReadPump(conn)
 	_ = conn.Close()
 	h.hub.Unregister(client) // stops the write pump
 	<-done
 }
 
-func eventWritePump(conn *websocket.Conn, client *ws.EventClient) {
+// liveWritePump forwards hub signals to the socket and pings to keep it alive.
+// It returns when the hub closes send (on Unregister) or a write fails.
+func liveWritePump(conn *websocket.Conn, send <-chan []byte) {
 	ticker := time.NewTicker(54 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case msg, ok := <-client.Send:
+		case msg, ok := <-send:
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {
 				_ = conn.WriteMessage(websocket.CloseMessage, []byte{})
@@ -94,9 +96,9 @@ func eventWritePump(conn *websocket.Conn, client *ws.EventClient) {
 	}
 }
 
-// eventReadPump only keeps the connection alive (pongs) and notices disconnects;
-// the client never sends anything meaningful on this socket.
-func eventReadPump(conn *websocket.Conn) {
+// liveReadPump only keeps the connection alive (pongs) and notices disconnects;
+// the client never sends anything meaningful on these sockets.
+func liveReadPump(conn *websocket.Conn) {
 	conn.SetReadLimit(512)
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error {

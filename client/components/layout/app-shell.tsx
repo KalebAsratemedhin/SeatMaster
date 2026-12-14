@@ -5,11 +5,19 @@ import { usePathname } from "next/navigation";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { AppHeader } from "@/components/layout/app-header";
 import { InviteShell } from "@/components/layout/invite-header";
+import { useSelector } from "react-redux";
+import type { RootState } from "@/lib/store";
+import { useUserLiveUpdates } from "@/lib/hooks/useUserLiveUpdates";
+import { useInvitationAlerts } from "@/lib/hooks/useInvitationAlerts";
 
 const SIDEBAR_COLLAPSED_KEY = "sm-sidebar-collapsed";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const token = useSelector((s: RootState) => s.auth.token);
+  // One live socket per signed-in user (invitations), on every page.
+  useUserLiveUpdates(token);
+  const invitationAlerts = useInvitationAlerts();
   // Invitation studio is a full-viewport editor — drop app sidebar + header chrome.
   const immersive = Boolean(pathname?.includes("/invitation-card"));
   // The guest invitation (and the host's preview of it) gets a focused frame without the sidebar.
@@ -61,7 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-dvh overflow-hidden bg-[var(--surface-warm)] dark:bg-[var(--brand-navy)] text-slate-800 dark:text-white">
-      <AppSidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
+      <AppSidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} invitationAlerts={invitationAlerts} />
 
       {/* Mobile drawer */}
       <div
@@ -79,7 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-label="Menu"
           className={`absolute inset-y-0 left-0 transition-transform duration-200 ease-out ${drawerOpen ? "translate-x-0" : "-translate-x-full"}`}
         >
-          <AppSidebar variant="drawer" onClose={() => setDrawerOpen(false)} />
+          <AppSidebar variant="drawer" onClose={() => setDrawerOpen(false)} invitationAlerts={invitationAlerts} />
         </div>
       </div>
 
@@ -88,7 +96,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           collapsed ? "lg:ml-[4.5rem]" : "lg:ml-72"
         }`}
       >
-        <AppHeader onOpenMenu={() => setDrawerOpen(true)} />
+        <AppHeader onOpenMenu={() => setDrawerOpen(true)} hasNewInvitations={invitationAlerts.unseen > 0} />
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 lg:px-4 lg:py-5">
           {children}
         </main>
