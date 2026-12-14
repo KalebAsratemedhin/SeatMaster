@@ -27,6 +27,19 @@ var (
 type InvitationCardUseCase struct {
 	eventRepo repositories.EventRepository
 	cardRepo  repositories.EventInvitationCardRepository
+	// onChanged runs after a card is saved or removed (guests' invitation previews change).
+	onChanged func(ctx context.Context, eventID string)
+}
+
+// SetOnChanged wires a hook that runs after a card is saved or deleted.
+func (uc *InvitationCardUseCase) SetOnChanged(fn func(ctx context.Context, eventID string)) {
+	uc.onChanged = fn
+}
+
+func (uc *InvitationCardUseCase) changed(ctx context.Context, eventID string) {
+	if uc.onChanged != nil {
+		uc.onChanged(ctx, eventID)
+	}
 }
 
 func NewInvitationCardUseCase(
@@ -111,6 +124,7 @@ func (uc *InvitationCardUseCase) Upsert(ctx context.Context, eventID string, own
 		if err := uc.cardRepo.Create(ctx, card); err != nil {
 			return nil, err
 		}
+		uc.changed(ctx, eventID)
 		return toInvitationCardResponse(card), nil
 	}
 
@@ -131,6 +145,7 @@ func (uc *InvitationCardUseCase) Upsert(ctx context.Context, eventID string, own
 	if err := uc.cardRepo.Update(ctx, existing); err != nil {
 		return nil, err
 	}
+	uc.changed(ctx, eventID)
 	return toInvitationCardResponse(existing), nil
 }
 
@@ -152,6 +167,7 @@ func (uc *InvitationCardUseCase) Delete(ctx context.Context, eventID string, own
 	if !deleted {
 		return ErrInvitationCardNotFound
 	}
+	uc.changed(ctx, eventID)
 	return nil
 }
 

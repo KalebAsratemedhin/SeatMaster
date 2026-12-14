@@ -8,9 +8,14 @@ import (
 
 // Live update kinds sent to event subscribers.
 const (
-	KindSeating = "seating" // everyone following the event
-	KindGuests  = "guests"  // event owner only
+	KindSeating  = "seating"  // everyone following the event
+	KindGuests   = "guests"   // event owner only
+	KindComments = "comments" // everyone following the event
+	KindChat     = "chat"     // event owner only: a guest opened a new conversation
 )
+
+// ownerOnly reports whether a kind is only sent to the event's owner.
+func ownerOnly(kind string) bool { return kind == KindGuests || kind == KindChat }
 
 // coalesceWindow merges bursts (e.g. a bulk invite job) into one notification per kind.
 const coalesceWindow = 300 * time.Millisecond
@@ -71,6 +76,12 @@ func (h *EventHub) SeatingChanged(eventID string) { h.schedule(eventID, KindSeat
 // GuestsChanged implements services.EventNotifier.
 func (h *EventHub) GuestsChanged(eventID string) { h.schedule(eventID, KindGuests) }
 
+// CommentsChanged implements services.EventNotifier.
+func (h *EventHub) CommentsChanged(eventID string) { h.schedule(eventID, KindComments) }
+
+// ChatThreadsChanged implements services.EventNotifier.
+func (h *EventHub) ChatThreadsChanged(eventID string) { h.schedule(eventID, KindChat) }
+
 func (h *EventHub) schedule(eventID, kind string) {
 	if eventID == "" {
 		return
@@ -107,7 +118,7 @@ func (h *EventHub) broadcast(eventID, kind string) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for c := range h.events[eventID] {
-		if kind == KindGuests && !c.IsOwner {
+		if ownerOnly(kind) && !c.IsOwner {
 			continue
 		}
 		select {

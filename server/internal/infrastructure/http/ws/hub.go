@@ -35,28 +35,31 @@ func (h *Hub) Register(c *Client) {
 	h.threads[c.ThreadID][c] = true
 }
 
-// Unregister removes a client.
+// Unregister removes a client. Safe to call more than once.
 func (h *Hub) Unregister(c *Client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if m, ok := h.threads[c.ThreadID]; ok {
-		delete(m, c)
-		if len(m) == 0 {
-			delete(h.threads, c.ThreadID)
-		}
+	m, ok := h.threads[c.ThreadID]
+	if !ok {
+		return
+	}
+	if _, ok := m[c]; !ok {
+		return
+	}
+	delete(m, c)
+	if len(m) == 0 {
+		delete(h.threads, c.ThreadID)
 	}
 	close(c.Send)
 }
 
 // BroadcastToThread sends a message to all clients in the thread.
+// The read lock is held while sending so Unregister can't close a channel mid-send;
+// sends never block (a full buffer is skipped).
 func (h *Hub) BroadcastToThread(threadID string, message []byte) {
 	h.mu.RLock()
-	clients := make([]*Client, 0, len(h.threads[threadID]))
+	defer h.mu.RUnlock()
 	for c := range h.threads[threadID] {
-		clients = append(clients, c)
-	}
-	h.mu.RUnlock()
-	for _, c := range clients {
 		select {
 		case c.Send <- message:
 		default:

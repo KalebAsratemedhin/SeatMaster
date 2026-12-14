@@ -174,7 +174,7 @@ export type UpsertInvitationCardRequest = {
 export const eventsApi = createApi({
   reducerPath: "eventsApi",
   baseQuery: axiosBaseQuery(),
-  tagTypes: ["Events", "Event", "EventInvites", "EventSeating", "EventGuests", "InvitationCard"],
+  tagTypes: ["Events", "Event", "EventInvites", "EventSeating", "EventGuests", "InvitationCard", "Invitations"],
   endpoints: (builder) => ({
     createEvent: builder.mutation<EventResponse, CreateEventRequest>({
       query: (body) => ({ url: "/api/v1/events", method: "POST", body }),
@@ -214,7 +214,8 @@ export const eventsApi = createApi({
         const offset = params?.offset ?? 0;
         return `/api/v1/invitations?limit=${limit}&offset=${offset}`;
       },
-      providesTags: ["Events"],
+      // "Invitations" is invalidated by the live user socket (see useUserLiveUpdates).
+      providesTags: ["Events", "Invitations"],
     }),
     respondToInvite: builder.mutation<
       EventInviteResponse,

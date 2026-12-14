@@ -6,16 +6,18 @@ import (
 
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/usecases"
 	"github.com/KalebAsratemedhin/seatmaster/internal/infrastructure/http/middleware"
+	"github.com/KalebAsratemedhin/seatmaster/internal/infrastructure/http/ws"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
 type ChatHandler struct {
 	chatUseCase *usecases.ChatUseCase
+	hub         *ws.Hub // may be nil (tests)
 }
 
-func NewChatHandler(chatUseCase *usecases.ChatUseCase) *ChatHandler {
-	return &ChatHandler{chatUseCase: chatUseCase}
+func NewChatHandler(chatUseCase *usecases.ChatUseCase, hub *ws.Hub) *ChatHandler {
+	return &ChatHandler{chatUseCase: chatUseCase, hub: hub}
 }
 
 // ListThreads returns threads for the current user for this event (owner sees all guest threads, guest sees their one thread).
@@ -80,7 +82,8 @@ func (h *ChatHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusOK, resp)
 }
 
-// SendMessage (REST) - body: { "body": "..." }. Also used to persist; WebSocket sends same and hub broadcasts.
+// SendMessage (REST) - body: { "body": "..." }. Used when the client's socket is down;
+// the message is broadcast to the thread just like one sent over the WebSocket.
 func (h *ChatHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserID(r.Context())
 	if !ok || userID == "" {
@@ -103,6 +106,16 @@ func (h *ChatHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respondWithError(w, http.StatusForbidden, err.Error())
 		return
+	}
+	if h.hub != nil {
+		h.hub.BroadcastChatMessage(threadID, ws.ChatMessageWS{
+			Type:      "message",
+			ID:        resp.ID,
+			ThreadID:  resp.ThreadID,
+			SenderID:  resp.SenderID,
+			Body:      resp.Body,
+			CreatedAt: resp.CreatedAt,
+		})
 	}
 	respondWithJSON(w, http.StatusCreated, resp)
 }

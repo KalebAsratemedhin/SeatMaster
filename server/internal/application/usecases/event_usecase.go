@@ -27,6 +27,7 @@ type EventUseCase struct {
 	userRepo           repositories.UserRepository
 	mailer             services.Mailer
 	notifier           services.EventNotifier
+	userNotifier       services.UserNotifier
 }
 
 func NewEventUseCase(
@@ -54,6 +55,7 @@ func NewEventUseCase(
 		userRepo:           userRepo,
 		mailer:             mailer,
 		notifier:           services.NoopEventNotifier{},
+		userNotifier:       services.NoopUserNotifier{},
 	}
 }
 
@@ -63,6 +65,42 @@ func (uc *EventUseCase) SetEventNotifier(n services.EventNotifier) {
 		n = services.NoopEventNotifier{}
 	}
 	uc.notifier = n
+}
+
+// SetUserNotifier wires per-user live updates (invitations list) after construction.
+func (uc *EventUseCase) SetUserNotifier(n services.UserNotifier) {
+	if n == nil {
+		n = services.NoopUserNotifier{}
+	}
+	uc.userNotifier = n
+}
+
+// NotifyInvitees tells every invited guest with an account that their invitations list changed
+// (the event, or its invitation card, was edited).
+func (uc *EventUseCase) NotifyInvitees(ctx context.Context, eventID string) {
+	invites, err := uc.eventInviteRepo.ListByEventID(ctx, eventID)
+	if err != nil {
+		return
+	}
+	uc.notifyUsers(ctx, invites)
+}
+
+// notifyUsers signals each invite's user. An invite sent before the guest signed up has
+// no user id, but their invitations list still shows it (matched by email), so look
+// them up by email.
+func (uc *EventUseCase) notifyUsers(ctx context.Context, invites []*entities.EventInvite) {
+	for _, inv := range invites {
+		if inv.UserID != nil {
+			uc.userNotifier.InvitationsChanged(*inv.UserID)
+			continue
+		}
+		if inv.Email == "" {
+			continue
+		}
+		if u, err := uc.userRepo.FindByEmail(ctx, inv.Email); err == nil && u != nil {
+			uc.userNotifier.InvitationsChanged(u.ID)
+		}
+	}
 }
 
 // SetInviteJobQueue wires the durable queue after construction (River needs the usecase as worker).
@@ -126,10 +164,26 @@ func (uc *EventUseCase) attachInvitationPreviews(ctx context.Context, events ...
 	}
 }
 
+// ErrEventDateInPast is returned when an event is created on, or moved to, a day that has passed.
+var ErrEventDateInPast = errors.New("event date cannot be in the past")
+
+// isPastEventDate reports whether a calendar date (parsed as UTC midnight) has passed.
+// The server can't know the host's time zone, so it allows one day of slack: a date
+// counts as past only when it is before yesterday in UTC. The client enforces the exact
+// rule in the host's own time zone.
+func isPastEventDate(date, now time.Time) bool {
+	n := now.UTC()
+	yesterday := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
+	return date.Before(yesterday)
+}
+
 func (uc *EventUseCase) CreateEvent(ctx context.Context, ownerID string, req dto.CreateEventRequest) (*dto.EventResponse, error) {
 	eventDate, err := time.Parse("2006-01-02", req.EventDate)
 	if err != nil {
 		return nil, err
+	}
+	if isPastEventDate(eventDate, time.Now()) {
+		return nil, ErrEventDateInPast
 	}
 	if _, err := time.Parse("15:04:05", req.StartTime); err != nil {
 		return nil, err
@@ -181,6 +235,10 @@ func (uc *EventUseCase) UpdateEvent(ctx context.Context, ownerID string, req dto
 	if err != nil {
 		return nil, err
 	}
+	// A past event can still be edited, but its date can't be moved into the past.
+	if req.EventDate != event.EventDate.Format("2006-01-02") && isPastEventDate(eventDate, time.Now()) {
+		return nil, ErrEventDateInPast
+	}
 	if _, err := time.Parse("15:04:05", req.StartTime); err != nil {
 		return nil, err
 	}
@@ -208,6 +266,8 @@ func (uc *EventUseCase) UpdateEvent(ctx context.Context, ownerID string, req dto
 	if err := uc.eventRepo.Update(ctx, event); err != nil {
 		return nil, err
 	}
+	// Guests' invitation cards show the name, date and place.
+	uc.NotifyInvitees(ctx, event.ID)
 
 	resp := uc.toEventResponse(event)
 	uc.attachInvitationPreviews(ctx, resp)
@@ -222,7 +282,13 @@ func (uc *EventUseCase) DeleteEvent(ctx context.Context, id string, ownerID stri
 	if event.OwnerID != ownerID {
 		return errors.New("you are not the owner of this event")
 	}
-	return uc.eventRepo.Delete(ctx, event)
+	// Read the invites before they're deleted with the event.
+	invites, _ := uc.eventInviteRepo.ListByEventID(ctx, event.ID)
+	if err := uc.eventRepo.Delete(ctx, event); err != nil {
+		return err
+	}
+	uc.notifyUsers(ctx, invites)
+	return nil
 }
 
 func (uc *EventUseCase) GetEvent(ctx context.Context, id string, callerID string) (*dto.EventResponse, error) {
@@ -461,6 +527,8 @@ func (uc *EventUseCase) RespondToInvite(ctx context.Context, userID string, even
 	}
 	uc.notifier.SeatingChanged(eventID)
 	uc.notifier.GuestsChanged(eventID)
+	// The guest's other tabs and devices show this reply on their invitations list.
+	uc.userNotifier.InvitationsChanged(userID)
 	return uc.toEventInviteResponse(invite), nil
 }
 
@@ -666,6 +734,9 @@ func (uc *EventUseCase) createInviteAndSendEmail(ctx context.Context, event *ent
 	}
 
 	uc.notifier.GuestsChanged(event.ID)
+	if invite.UserID != nil {
+		uc.userNotifier.InvitationsChanged(*invite.UserID)
+	}
 
 	invitePath := fmt.Sprintf("/invite/%s", event.ID)
 	_ = uc.mailer.SendInviteEmail(ctx, invite.Email, event.Name, invitePath)

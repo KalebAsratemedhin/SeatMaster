@@ -34,6 +34,7 @@ import { formatEventDateLong, formatEventTimeRange } from "@/lib/eventDateTime";
 import { eventCountdown } from "@/components/events/event-organizer-overview";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { startOfToday } from "date-fns";
 import { DatePicker } from "@/components/ui/date-picker";
 import { TimePicker } from "@/components/ui/time-picker";
 import { cn } from "@/lib/utils";
@@ -107,10 +108,22 @@ export function eventPayload(form: EventFormState) {
 
 export type EventFormErrors = Partial<Record<"name" | "message" | "event_date", string>>;
 
-export function validateEventForm(form: EventFormState): EventFormErrors {
+/** Today's date in the user's time zone, as YYYY-MM-DD. */
+export function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * `savedDate` is the event's current date when editing: an event that already
+ * happened can still be edited as long as its date isn't moved.
+ */
+export function validateEventForm(form: EventFormState, savedDate?: string): EventFormErrors {
   const errors: EventFormErrors = {};
   if (!form.name.trim()) errors.name = "Give your event a name.";
   if (!form.event_date) errors.event_date = "Pick the date.";
+  else if (form.event_date < todayISO() && form.event_date !== savedDate)
+    errors.event_date = "Pick today or a later date.";
   if (!form.message.trim()) errors.message = "Add a short note for your guests.";
   return errors;
 }
@@ -323,13 +336,13 @@ export function EventDetailsForm({
       <Section id="when" index={n(2)} title="When" description="The date and the hours guests should plan for.">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <Field label="Date" htmlFor="event_date" error={errors.event_date}>
-            <DatePicker value={form.event_date} onChange={(event_date) => onChange({ event_date })} className={fieldClass} />
+            <DatePicker id="event_date" minDate={startOfToday()} value={form.event_date} onChange={(event_date) => onChange({ event_date })} className={fieldClass} />
           </Field>
           <Field label="Starts" htmlFor="start_time">
-            <TimePicker value={form.start_time} onChange={(start_time) => onChange({ start_time })} placeholder="Start" className={fieldClass} />
+            <TimePicker id="start_time" value={form.start_time} onChange={(start_time) => onChange({ start_time })} placeholder="Start" className={fieldClass} />
           </Field>
           <Field label="Ends" htmlFor="end_time" hint="Optional">
-            <TimePicker value={form.end_time} onChange={(end_time) => onChange({ end_time })} placeholder="End" className={fieldClass} />
+            <TimePicker id="end_time" value={form.end_time} onChange={(end_time) => onChange({ end_time })} placeholder="End" className={fieldClass} />
           </Field>
         </div>
         {duration && (

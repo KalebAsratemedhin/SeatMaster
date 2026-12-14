@@ -61,6 +61,13 @@ func main() {
 	mailer := mail.NewSMTPMailer()
 	eventUseCase := usecases.NewEventUseCase(eventRepo, eventInviteRepo, eventTableRepo, eventSeatRepo, invitationCardRepo, inviteJobRepo, nil, userRepo, mailer)
 
+	// Live update hubs. Wire them before the job queue starts: invite jobs (including ones
+	// resumed below after a restart) send live signals as they create invites.
+	eventHub := ws.NewEventHub()
+	userHub := ws.NewUserHub()
+	eventUseCase.SetEventNotifier(eventHub)
+	eventUseCase.SetUserNotifier(userHub)
+
 	ctx := context.Background()
 	riverClient, err := queue.NewClient(ctx, database.DSN(), eventUseCase)
 	if err != nil {
@@ -92,13 +99,15 @@ func main() {
 	dashboardHandler := handlers.NewDashboardHandler(dashboardUseCase)
 	profileHandler := handlers.NewProfileHandler(profileUseCase)
 	commentHandler := handlers.NewCommentHandler(commentUseCase)
-	chatHandler := handlers.NewChatHandler(chatUseCase)
 	invitationCardHandler := handlers.NewInvitationCardHandler(invitationCardUseCase)
 	chatHub := ws.NewHub()
+	chatHandler := handlers.NewChatHandler(chatUseCase, chatHub)
 	chatWSHandler := handlers.NewChatWSHandler(chatUseCase, jwtManager, chatHub)
-	eventHub := ws.NewEventHub()
-	eventUseCase.SetEventNotifier(eventHub)
+	commentUseCase.SetEventNotifier(eventHub)
+	chatUseCase.SetEventNotifier(eventHub)
 	eventLiveWSHandler := handlers.NewEventLiveWSHandler(eventUseCase, jwtManager, eventHub)
+	invitationCardUseCase.SetOnChanged(eventUseCase.NotifyInvitees)
+	userLiveWSHandler := handlers.NewUserLiveWSHandler(jwtManager, userHub)
 	healthHandler := handlers.NewHealthHandler(func(ctx context.Context) error {
 		sqlDB, err := db.GetDB().DB()
 		if err != nil {
@@ -127,7 +136,7 @@ func main() {
 
 	authMiddleware := middleware.NewAuthMiddleware(jwtManager, userRepo.ExistsByID)
 
-	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, eventLiveWSHandler, healthHandler, dashboardHandler, invitationCardHandler, authMiddleware)
+	router := httpHandler.NewRouter(authHandler, eventHandler, uploadHandler, profileHandler, commentHandler, chatHandler, chatWSHandler, eventLiveWSHandler, userLiveWSHandler, healthHandler, dashboardHandler, invitationCardHandler, authMiddleware)
 	muxRouter := router.SetupRoutes(uploadDir)
 	handler := middleware.RequestLogger(middleware.CORS(muxRouter))
 

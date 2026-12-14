@@ -9,6 +9,7 @@ import (
 	"github.com/KalebAsratemedhin/seatmaster/internal/application/dto"
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/entities"
 	"github.com/KalebAsratemedhin/seatmaster/internal/domain/repositories"
+	"github.com/KalebAsratemedhin/seatmaster/internal/domain/services"
 )
 
 type CommentUseCase struct {
@@ -16,6 +17,7 @@ type CommentUseCase struct {
 	inviteRepo  repositories.EventInviteRepository
 	commentRepo repositories.EventCommentRepository
 	userRepo    repositories.UserRepository
+	notifier    services.EventNotifier
 }
 
 func NewCommentUseCase(
@@ -29,7 +31,16 @@ func NewCommentUseCase(
 		inviteRepo:  inviteRepo,
 		commentRepo: commentRepo,
 		userRepo:    userRepo,
+		notifier:    services.NoopEventNotifier{},
 	}
+}
+
+// SetEventNotifier wires live updates (WebSocket hub) after construction.
+func (uc *CommentUseCase) SetEventNotifier(n services.EventNotifier) {
+	if n == nil {
+		n = services.NoopEventNotifier{}
+	}
+	uc.notifier = n
 }
 
 func (uc *CommentUseCase) canAccessEvent(ctx context.Context, eventID string, callerID string) (bool, error) {
@@ -75,7 +86,7 @@ func (uc *CommentUseCase) ListComments(ctx context.Context, eventID string, call
 			UserID:    c.UserID,
 			Author:    author,
 			Body:      c.Body,
-			CreatedAt: c.CreatedAt.Format(time.RFC3339),
+			CreatedAt: c.CreatedAt.Format(time.RFC3339Nano),
 		}
 	}
 	return &dto.PaginatedCommentsResponse{Items: items, Total: total}, nil
@@ -118,11 +129,12 @@ func (uc *CommentUseCase) CreateComment(ctx context.Context, eventID string, use
 		ParentID:  parentID,
 		UserID:    userID,
 		Body:      body,
-		CreatedAt: time.Now(),
+		CreatedAt: time.Now().Truncate(time.Microsecond),
 	}
 	if err := uc.commentRepo.Create(ctx, c); err != nil {
 		return nil, err
 	}
+	uc.notifier.CommentsChanged(eventID)
 	resp := &dto.EventCommentResponse{
 		ID:        c.ID,
 		EventID:   c.EventID,
@@ -130,7 +142,7 @@ func (uc *CommentUseCase) CreateComment(ctx context.Context, eventID string, use
 		UserID:    c.UserID,
 		Author:    author,
 		Body:      c.Body,
-		CreatedAt: c.CreatedAt.Format(time.RFC3339),
+		CreatedAt: c.CreatedAt.Format(time.RFC3339Nano),
 	}
 	return resp, nil
 }

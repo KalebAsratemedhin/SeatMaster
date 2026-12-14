@@ -32,35 +32,59 @@ export function InviteDeliveryIssues({ eventId, refreshKey = 0 }: InviteDelivery
   const [fetchJob] = useLazyGetInviteJobQuery();
   const [bulkInvite, { isLoading: retrying }] = useBulkInviteToEventMutation();
   const [jobs, setJobs] = useState<InviteJobStatusResponse[]>([]);
-  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
+    // Last good status per job, so a failed poll (e.g. API briefly down) doesn't hide the banner.
+    const lastKnown = new Map<string, InviteJobStatusResponse>();
+
     const run = async () => {
+      window.clearTimeout(timer);
       const stored = listInviteJobs(eventId);
       if (stored.length === 0) {
         if (!cancelled) setJobs([]);
         return;
       }
-      setLoading(true);
-      try {
-        const results = await Promise.all(
-          stored.map(async (s) => {
-            try {
-              return await fetchJob({ eventId, jobId: s.jobId }).unwrap();
-            } catch {
+      const results = await Promise.all(
+        stored.map(async (s) => {
+          try {
+            const job = await fetchJob({ eventId, jobId: s.jobId }).unwrap();
+            lastKnown.set(s.jobId, job);
+            return job;
+          } catch (err) {
+            if ((err as { status?: unknown })?.status === 404) {
+              forgetInviteJob(eventId, s.jobId);
+              lastKnown.delete(s.jobId);
               return null;
             }
-          })
-        );
-        if (cancelled) return;
-        setJobs(results.filter((j): j is InviteJobStatusResponse => Boolean(j)));
-      } finally {
-        if (!cancelled) setLoading(false);
+            return lastKnown.get(s.jobId) ?? null;
+          }
+        })
+      );
+      if (cancelled) return;
+
+      const visible: InviteJobStatusResponse[] = [];
+      for (const job of results) {
+        if (!job) continue;
+        const done = job.status !== "queued" && job.status !== "running";
+        if (done && (job.errors?.length ?? 0) === 0) {
+          // Finished cleanly: nothing to show, stop tracking it.
+          forgetInviteJob(eventId, job.job_id);
+          lastKnown.delete(job.job_id);
+          continue;
+        }
+        visible.push(job);
+      }
+      setJobs(visible);
+
+      // Only keep polling while something is still sending.
+      if (visible.some((j) => j.status === "queued" || j.status === "running")) {
+        timer = window.setTimeout(() => void run(), 4000);
       }
     };
+
     void run();
-    const t = window.setInterval(() => void run(), 8000);
     const onChanged = (e: Event) => {
       const detail = (e as CustomEvent<{ eventId?: string }>).detail;
       if (!detail?.eventId || detail.eventId === eventId) void run();
@@ -68,7 +92,7 @@ export function InviteDeliveryIssues({ eventId, refreshKey = 0 }: InviteDelivery
     window.addEventListener(INVITE_JOBS_CHANGED, onChanged);
     return () => {
       cancelled = true;
-      window.clearInterval(t);
+      window.clearTimeout(timer);
       window.removeEventListener(INVITE_JOBS_CHANGED, onChanged);
     };
   }, [eventId, fetchJob, refreshKey]);
@@ -91,15 +115,16 @@ export function InviteDeliveryIssues({ eventId, refreshKey = 0 }: InviteDelivery
 
   const inFlight = jobs.some((j) => j.status === "queued" || j.status === "running");
 
-  if (!loading && failures.length === 0 && !inFlight) return null;
+  if (failures.length === 0 && !inFlight) return null;
 
   const retryAll = async () => {
     const emails = failures.map((f) => f.email);
     if (emails.length === 0) return;
     try {
       const queued = await bulkInvite({ eventId, emails }).unwrap();
-      rememberInviteJob(eventId, queued.job_id);
       for (const f of failures) forgetInviteJob(eventId, f.jobId);
+      // Dispatches INVITE_JOBS_CHANGED, so the list re-reads after the old jobs are gone.
+      rememberInviteJob(eventId, queued.job_id);
       toast.success("Retrying failed invitations");
     } catch {
       toast.error("Could not retry failed invitations");

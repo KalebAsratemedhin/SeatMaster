@@ -20,7 +20,7 @@ function Calendar({
     <DayPicker
       showOutsideDays={showOutsideDays}
       className={cn(
-        "bg-background group/calendar p-3 [--cell-size:--spacing(8)]",
+        "relative bg-background group/calendar p-3 [--cell-size:--spacing(8)]",
         className
       )}
       classNames={{
@@ -29,21 +29,22 @@ function Calendar({
         months: cn("flex flex-col gap-4 sm:flex-row", defaultClassNames.months),
         month: cn("flex flex-col gap-4", defaultClassNames.month),
         month_caption: cn(
-          "flex justify-center pt-1 relative h-(--cell-size)",
+          "flex h-(--cell-size) items-center justify-center px-(--cell-size)",
           defaultClassNames.month_caption
         ),
         nav: cn(
-          "flex items-center gap-1 absolute top-1 inset-x-0 justify-between",
+          // Pinned inside the root padding so the arrows line up with the first and last day columns.
+          "absolute inset-x-3 top-3 z-10 flex h-(--cell-size) items-center justify-between",
           defaultClassNames.nav
         ),
         button_previous: cn(
           buttonVariants({ variant: "ghost" }),
-          "size-(--cell-size) absolute left-1 p-0",
+          "size-(--cell-size) p-0 disabled:pointer-events-none disabled:opacity-30",
           defaultClassNames.button_previous
         ),
         button_next: cn(
           buttonVariants({ variant: "ghost" }),
-          "size-(--cell-size) absolute right-1 p-0",
+          "size-(--cell-size) p-0 disabled:pointer-events-none disabled:opacity-30",
           defaultClassNames.button_next
         ),
         caption_label: cn("text-sm font-medium", defaultClassNames.caption_label),
@@ -54,12 +55,13 @@ function Calendar({
         ),
         week: cn("flex mt-2 w-full", defaultClassNames.week),
         day: cn(
-          "relative w-(--cell-size) h-(--cell-size) p-0 text-center text-sm focus-within:relative",
+          "group/day relative w-(--cell-size) h-(--cell-size) p-0 text-center text-sm focus-within:relative",
           defaultClassNames.day
         ),
         day_button: cn(
           buttonVariants({ variant: "ghost" }),
-          "size-(--cell-size) p-0 font-normal aria-selected:opacity-100 data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[today]:bg-accent data-[today]:text-accent-foreground data-[outside]:text-muted-foreground data-[outside]:opacity-50 data-[disabled]:text-muted-foreground data-[disabled]:opacity-50",
+          // react-day-picker v9 sets data-selected/today/outside/disabled on the day cell, not the button.
+          "size-(--cell-size) p-0 font-normal group-data-[today]/day:bg-accent group-data-[today]/day:font-semibold group-data-[today]/day:text-accent-foreground group-data-[outside]/day:text-muted-foreground group-data-[outside]/day:opacity-50 group-data-[disabled]/day:pointer-events-none group-data-[disabled]/day:text-muted-foreground group-data-[disabled]/day:opacity-40 group-data-[selected]/day:bg-primary group-data-[selected]/day:font-medium group-data-[selected]/day:text-primary-foreground group-data-[selected]/day:opacity-100 group-data-[selected]/day:hover:bg-primary group-data-[selected]/day:hover:text-primary-foreground",
           defaultClassNames.day_button
         ),
         ...classNames,

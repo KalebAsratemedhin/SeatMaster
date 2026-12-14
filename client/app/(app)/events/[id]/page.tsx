@@ -20,7 +20,9 @@ import {
   type EventChatMessageResponse,
 } from "@/lib/api/chatApi";
 import { useChatWebSocket } from "@/lib/hooks/useChatWebSocket";
+import { mergeChatMessages } from "@/lib/chatMessages";
 import { useEventLiveUpdates } from "@/lib/hooks/useEventLiveUpdates";
+import { toast } from "sonner";
 import type { RootState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import {
@@ -174,19 +176,13 @@ export default function EventDetailPage() {
   }, [messagesData, chatOffset]);
 
   const { messages: wsMessages, connected, sendMessage } = useChatWebSocket(
+    id,
     threadIdForApi,
     token
   );
   const allMessages = useMemo(() => {
     const restMessages = (messagesData?.items ?? []) as EventChatMessageResponse[];
-    const seen = new Set(restMessages.map((m) => m.id));
-    const fromWs = wsMessages.filter((m) => !seen.has(m.id));
-    return [...restMessages, ...fromWs].sort((a, b) => {
-      const ta = Date.parse(a.created_at) || 0;
-      const tb = Date.parse(b.created_at) || 0;
-      if (ta !== tb) return ta - tb;
-      return a.id.localeCompare(b.id);
-    });
+    return mergeChatMessages<EventChatMessageResponse>(restMessages, wsMessages);
   }, [messagesData?.items, wsMessages]);
   const [chatInput, setChatInput] = useState("");
   const chatScrollRef = useRef<HTMLDivElement>(null);
@@ -219,11 +215,16 @@ export default function EventDetailPage() {
       .catch(() => {});
   };
 
-  const handleSendChat = (e: React.FormEvent) => {
+  const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
-    sendMessage(chatInput.trim());
+    const text = chatInput.trim();
+    if (!text) return;
     setChatInput("");
+    // Falls back to REST when the socket is down; put the text back if both fail.
+    if (!(await sendMessage(text))) {
+      setChatInput(text);
+      toast.error("Message not sent. Check your connection and try again.");
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -694,7 +695,7 @@ export default function EventDetailPage() {
                             <Button
                               type="submit"
                               size="icon"
-                              disabled={!chatInput.trim() || !connected}
+                              disabled={!chatInput.trim()}
                               className="rounded-full size-10 shrink-0 bg-primary text-primary-foreground hover:bg-primary/90"
                               aria-label="Send"
                             >
