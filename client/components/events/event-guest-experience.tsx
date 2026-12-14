@@ -31,6 +31,7 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = useSelector((s: RootState) => s.auth.token);
+  const userId = useSelector((s: RootState) => s.auth.user?.id);
 
   const tabParam = searchParams.get("tab");
   const guestTab: GuestTab = tabParam === "comments" || tabParam === "chat" ? tabParam : "rsvp";
@@ -56,6 +57,8 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
   const commentCount = commentsData?.total ?? 0;
 
   const isInvited = Boolean(invitationsData?.items?.some((inv) => inv.event.id === eventId));
+  // The host previews their own invitation here, even when the event is private.
+  const isOwner = Boolean(userId && event && event.owner_id === userId);
   const loading = eventLoading || cardLoading || (!!token && invLoading);
   const eventErrorStatus =
     eventError && typeof eventError === "object" && "status" in eventError
@@ -63,11 +66,11 @@ function GuestExperienceInner({ eventId }: { eventId: string }) {
       : undefined;
   const needsAuthForPrivate = eventErrorStatus === 403;
   const isForbidden =
-    !!token && !invLoading && !eventLoading && !!event && event.visibility !== "public" && !isInvited;
+    !!token && !invLoading && !eventLoading && !!event && event.visibility !== "public" && !isInvited && !isOwner;
 
   // Live seat availability while the guest is picking. Only once we know they can see the event,
   // so a refused handshake doesn't keep retrying.
-  const canFollowLive = !!event && (event.visibility === "public" || isInvited);
+  const canFollowLive = !!event && (event.visibility === "public" || isInvited || isOwner);
   useEventLiveUpdates(canFollowLive ? eventId : null, token);
 
   const setTab = (tab: GuestTab) => {
