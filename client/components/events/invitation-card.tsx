@@ -43,7 +43,7 @@ export function InvitationCard({ invitation, past = false }: InvitationCardProps
 
   return (
     <Link
-      href={`/invite/${event.id}${!past && reply === "awaiting" ? "?tab=rsvp" : ""}`}
+      href={`/invite/${event.id}`}
       className={`group flex gap-4 rounded-2xl border border-slate-200 bg-white p-3 transition duration-200 hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-slate-700 dark:bg-slate-900/60 dark:hover:border-slate-600 ${
         past ? "opacity-70 hover:opacity-100" : ""
       }`}

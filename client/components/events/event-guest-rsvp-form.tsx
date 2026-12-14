@@ -95,6 +95,9 @@ function RsvpFormFields({
     // Work from the effective selection so seats lost to other guests don't count.
     if (selectedSeatIds.includes(seatId)) setSelectedSeatIds(selectedSeatIds.filter((x) => x !== seatId));
     else if (selectedSeatIds.length < maxSeats) setSelectedSeatIds([...selectedSeatIds, seatId]);
+    // All seats chosen: tapping another one moves the last pick there (with a plus-one,
+    // that's the guest's seat; yours stays put).
+    else setSelectedSeatIds([...selectedSeatIds.slice(0, maxSeats - 1), seatId]);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -260,7 +263,11 @@ function RsvpFormFields({
             }
           >
             <p className="-mt-1 mb-4 text-sm text-slate-500">
-              {plusOne ? "Tap a seat for you, then one for your guest." : "Tap a free seat. You can change it later."}
+              {selectedSeatIds.length >= maxSeats
+                ? "Tap another free seat to switch."
+                : plusOne
+                  ? "Tap a seat for you, then one for your guest."
+                  : "Tap a free seat. You can change it later."}
             </p>
             <div className="relative isolate z-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900/60">
               <SeatingChartFloor

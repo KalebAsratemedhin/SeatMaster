@@ -22,6 +22,12 @@ type InviteDeliveryIssuesProps = {
   refreshKey?: number;
 };
 
+/** Most jobs finish in a few seconds; only call it "still sending" after this long. */
+const SLOW_AFTER_MS = 15_000;
+/** Check quickly at first so a normal send clears before anyone notices, then ease off. */
+const FAST_POLL_MS = 1_500;
+const SLOW_POLL_MS = 4_000;
+
 type FailureRow = {
   jobId: string;
   email: string;
@@ -39,8 +45,12 @@ export function InviteDeliveryIssues({ eventId, refreshKey = 0 }: InviteDelivery
     // Last good status per job, so a failed poll (e.g. API briefly down) doesn't hide the banner.
     const lastKnown = new Map<string, InviteJobStatusResponse>();
 
+    // Runs can overlap (a new send during a poll); only the newest one may update the banner.
+    let latestRun = 0;
+
     const run = async () => {
       window.clearTimeout(timer);
+      const runId = ++latestRun;
       const stored = listInviteJobs(eventId);
       if (stored.length === 0) {
         if (!cancelled) setJobs([]);
@@ -62,25 +72,39 @@ export function InviteDeliveryIssues({ eventId, refreshKey = 0 }: InviteDelivery
           }
         })
       );
-      if (cancelled) return;
+      if (cancelled || runId !== latestRun) return;
 
+      const now = Date.now();
       const visible: InviteJobStatusResponse[] = [];
-      for (const job of results) {
-        if (!job) continue;
+      let sending = false;
+      let oldestSendingAge = 0;
+      results.forEach((job, i) => {
+        if (!job) return;
         const done = job.status !== "queued" && job.status !== "running";
         if (done && (job.errors?.length ?? 0) === 0) {
           // Finished cleanly: nothing to show, stop tracking it.
           forgetInviteJob(eventId, job.job_id);
           lastKnown.delete(job.job_id);
-          continue;
+          return;
+        }
+        if (!done) {
+          sending = true;
+          const queuedAt = Date.parse(stored[i].queuedAt);
+          const age = Number.isNaN(queuedAt) ? Infinity : now - queuedAt;
+          oldestSendingAge = Math.max(oldestSendingAge, age);
+          // A job that's only just been queued is normal, not news.
+          if (age < SLOW_AFTER_MS) return;
         }
         visible.push(job);
-      }
+      });
       setJobs(visible);
 
       // Only keep polling while something is still sending.
-      if (visible.some((j) => j.status === "queued" || j.status === "running")) {
-        timer = window.setTimeout(() => void run(), 4000);
+      if (sending) {
+        timer = window.setTimeout(
+          () => void run(),
+          oldestSendingAge < SLOW_AFTER_MS ? FAST_POLL_MS : SLOW_POLL_MS
+        );
       }
     };
 

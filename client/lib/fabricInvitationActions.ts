@@ -262,6 +262,15 @@ export function applyShadow(
   });
 }
 
+/** The card's size: the canvas element is the board scaled by the zoom. */
+function boardSizeOf(canvas: any): { width: number; height: number } {
+  const zoom = canvas?.getZoom?.() || 1;
+  return {
+    width: (canvas?.getWidth?.() ?? canvas?.width ?? CARD_ARTBOARD.width * zoom) / zoom,
+    height: (canvas?.getHeight?.() ?? canvas?.height ?? CARD_ARTBOARD.height * zoom) / zoom,
+  };
+}
+
 export function alignObjects(
   canvas: any,
   mode: "left" | "center" | "right" | "top" | "middle" | "bottom"
@@ -377,71 +386,99 @@ export function distributeObjects(canvas: any, axis: "horizontal" | "vertical") 
   canvas.requestRenderAll();
 }
 
-const SNAP = 8;
+/** Snap distance in screen pixels, so it feels the same at any zoom. */
+const SNAP_PX = 6;
+/** Once snapped, the pointer has to move this much further (screen px) to break free. */
+const SNAP_RELEASE_PX = 10;
+
+type SnapGuide = { x1: number; y1: number; x2: number; y2: number };
 
 /** Clear dashed snap guides painted on the canvas overlay. */
 export function clearSnapGuides(canvas: any) {
   if (!canvas) return;
   canvas._snapGuideLines = null;
+  canvas._snapHold = null;
   canvas.requestRenderAll();
 }
 
 /**
- * Snap object to artboard edges/center and draw temporary magenta guide lines.
+ * Pick where one axis should snap: the nearest of the board's start edge, center
+ * and end edge. The center wins ties, and a target that is already held keeps
+ * winning until the object moves past the release distance, so it can't flip
+ * between targets (or in and out of snap) as the pointer moves.
+ */
+function pickSnap(
+  start: number,
+  size: number,
+  board: number,
+  held: string | undefined,
+  snapDist: number,
+  releaseDist: number
+): { key: string; delta: number; at: number } | null {
+  const candidates = [
+    { key: "center", delta: board / 2 - (start + size / 2), at: board / 2 },
+    { key: "start", delta: -start, at: 0 },
+    { key: "end", delta: board - (start + size), at: board },
+  ];
+  const current = held ? candidates.find((c) => c.key === held) : undefined;
+  if (current && Math.abs(current.delta) <= releaseDist) return current;
+  let best: (typeof candidates)[number] | null = null;
+  for (const c of candidates) {
+    if (Math.abs(c.delta) > snapDist) continue;
+    if (!best || Math.abs(c.delta) < Math.abs(best.delta) - 1e-6) best = c;
+  }
+  return best;
+}
+
+/**
+ * Snap a dragged object to the board's edges and center, and draw guide lines.
  * Call clearSnapGuides on object:modified / mouse:up.
  */
 export function snapMovingObject(canvas: any, obj: any) {
-  if (!obj) return;
-  const b = obj.getBoundingRect(true);
-  const w = CARD_ARTBOARD.width;
-  const h = CARD_ARTBOARD.height;
-  const cx = b.left + b.width / 2;
-  const cy = b.top + b.height / 2;
-  let dx = 0;
-  let dy = 0;
-  const guides: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  if (!obj || !canvas) return;
+  const zoom = canvas.getZoom?.() || 1;
+  // The board is the canvas at zoom 1 (the canvas element is sized board × zoom).
+  const { width: w, height: h } = boardSizeOf(canvas);
+  const snapDist = SNAP_PX / zoom;
+  const releaseDist = SNAP_RELEASE_PX / zoom;
 
-  if (Math.abs(b.left) < SNAP) {
-    dx = -b.left;
-    guides.push({ x1: 0, y1: 0, x2: 0, y2: h });
-  } else if (Math.abs(b.left + b.width - w) < SNAP) {
-    dx = w - (b.left + b.width);
-    guides.push({ x1: w, y1: 0, x2: w, y2: h });
-  } else if (Math.abs(cx - w / 2) < SNAP) {
-    dx = w / 2 - cx;
-    guides.push({ x1: w / 2, y1: 0, x2: w / 2, y2: h });
-  }
+  // Fabric has just moved the object under the pointer but only refreshes its corner
+  // coords after this event. Without this, the bounds would be the last (snapped)
+  // position: every other move would see "already snapped", skip the snap, and leave
+  // the object at the raw position, so it flickered between the two near a guide.
+  obj.setCoords();
+  const b = obj.getBoundingRect();
+  const hold = (canvas._snapHold ?? {}) as { target?: unknown; x?: string; y?: string };
+  const sameObject = hold.target === obj;
+  const sx = pickSnap(b.left, b.width, w, sameObject ? hold.x : undefined, snapDist, releaseDist);
+  const sy = pickSnap(b.top, b.height, h, sameObject ? hold.y : undefined, snapDist, releaseDist);
+  canvas._snapHold = { target: obj, x: sx?.key, y: sy?.key };
 
-  if (Math.abs(b.top) < SNAP) {
-    dy = -b.top;
-    guides.push({ x1: 0, y1: 0, x2: w, y2: 0 });
-  } else if (Math.abs(b.top + b.height - h) < SNAP) {
-    dy = h - (b.top + b.height);
-    guides.push({ x1: 0, y1: h, x2: w, y2: h });
-  } else if (Math.abs(cy - h / 2) < SNAP) {
-    dy = h / 2 - cy;
-    guides.push({ x1: 0, y1: h / 2, x2: w, y2: h / 2 });
-  }
-
-  if (dx || dy) {
-    obj.set({ left: obj.left + dx, top: obj.top + dy });
+  if (sx || sy) {
+    obj.set({ left: obj.left + (sx?.delta ?? 0), top: obj.top + (sy?.delta ?? 0) });
     obj.setCoords();
   }
 
+  const guides: SnapGuide[] = [];
+  if (sx) guides.push({ x1: sx.at, y1: 0, x2: sx.at, y2: h });
+  if (sy) guides.push({ x1: 0, y1: sy.at, x2: w, y2: sy.at });
   canvas._snapGuideLines = guides;
+
   if (!canvas._snapGuideHooked) {
     canvas._snapGuideHooked = true;
     canvas.on("after:render", () => {
-      const lines = canvas._snapGuideLines as
-        | { x1: number; y1: number; x2: number; y2: number }[]
-        | null;
+      const lines = canvas._snapGuideLines as SnapGuide[] | null;
       if (!lines?.length) return;
       const ctx = canvas.getContext();
       if (!ctx) return;
+      const vpt = canvas.viewportTransform as number[];
+      const z = canvas.getZoom?.() || 1;
       ctx.save();
+      // Draw in board coordinates, like the objects themselves.
+      ctx.transform(vpt[0], vpt[1], vpt[2], vpt[3], vpt[4], vpt[5]);
       ctx.strokeStyle = "#ec4899";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1 / z;
+      ctx.setLineDash([4 / z, 4 / z]);
       lines.forEach((l) => {
         ctx.beginPath();
         ctx.moveTo(l.x1, l.y1);
